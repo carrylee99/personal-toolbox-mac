@@ -1,0 +1,306 @@
+use super::*;
+use std::{ffi::c_void, sync::OnceLock};
+use tauri::{WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+
+static PENDING_QUOTA: Mutex<Option<Value>> = Mutex::new(None);
+pub fn open_quota(app: &AppHandle, id: Value) -> Result<(), String> {
+    if app.get_webview_window("main").is_some() {
+        main_window(app, false)?;
+        app.emit_to("main", "quota:open", id).map_err(err)
+    } else {
+        *PENDING_QUOTA.lock().map_err(err)? = Some(id);
+        main_window(app, false)
+    }
+}
+
+static PENDING: Mutex<Option<Value>> = Mutex::new(None);
+
+pub fn open_note(app: &AppHandle, id: Value) -> Result<(), String> {
+    if app.get_webview_window("main").is_some() {
+        main_window(app, false)?;
+        app.emit_to("main", "memo:openNote", id).map_err(err)
+    } else {
+        *PENDING.lock().map_err(err)? = Some(id);
+        main_window(app, false)
+    }
+}
+
+pub fn ready(app: &AppHandle) -> Result<(), String> {
+    if let Some(id) = PENDING_QUOTA.lock().map_err(err)?.take() {
+        app.emit_to("main", "quota:open", id).map_err(err)?;
+    }
+    if let Some(id) = PENDING.lock().map_err(err)?.take() {
+        app.emit_to("main", "memo:openNote", id).map_err(err)?;
+    }
+    Ok(())
+}
+
+static APP: OnceLock<AppHandle> = OnceLock::new();
+static KEYS: Mutex<Vec<(Shortcut, &'static str)>> = Mutex::new(Vec::new());
+
+extern "C" {
+    fn tm_attach(window: *mut c_void, view: *mut c_void, quick: bool);
+    fn tm_toggle();
+    fn tm_quota();
+    fn tm_quota_view(quota: bool);
+    fn tm_close();
+    fn tm_configure(enabled: bool, delay: u32);
+}
+
+pub fn configure(app: &AppHandle, config: &Value) -> Result<(), String> {
+    let enabled = config["enabled"] == true;
+    let ms = config["hoverDelayMs"]
+        .as_u64()
+        .filter(|v| *v <= 10000 && *v % 100 == 0)
+        .ok_or("悬停时间须为 0–10 秒，最多一位小数")?;
+    app.run_on_main_thread(move || unsafe { tm_configure(enabled, ms as u32) })
+        .map_err(err)
+}
+
+pub fn init(app: &AppHandle, config: &Value) -> Result<(), String> {
+    APP.set(app.clone()).map_err(|_| "重复初始化")?;
+    configure(app, &config["notch"])?;
+    // 先启用已有快捷键，新增组合被占用时不影响原操作。
+    let mut original = config["shortcuts"].clone();
+    original["quota"] = Value::Null;
+    if let Err(e) = keys(app, &original, || Ok(())) {
+        eprintln!("快捷键未启用，请在设置中修改 {e}");
+    }
+    if let Err(e) = keys(app, &config["shortcuts"], || Ok(())) {
+        eprintln!("AI 额度快捷键未启用 {e}");
+    }
+    Ok(())
+}
+
+// 先注册差集，全部成功并保存后再释放旧快捷键。互换两个组合键无需注销后抢占。
+pub fn keys(
+    app: &AppHandle,
+    value: &Value,
+    save: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let old = KEYS.lock().map_err(err)?.clone();
+    let mut next = Vec::new();
+    for name in ["quickMemo", "openMain", "notch", "quota"] {
+        if name == "quota" && value[name].is_null() {
+            continue;
+        }
+        let text = string(&value[name]);
+        let key = text
+            .parse::<Shortcut>()
+            .map_err(|_| format!("快捷键格式无效 {text}"))?;
+        if !text.contains('+') || next.iter().any(|(k, _)| *k == key) {
+            return Err("快捷键需要修饰键，且不能重复".into());
+        }
+        next.push((key, name));
+    }
+    let global = app.global_shortcut();
+    let mut added = Vec::new();
+    let result = (|| {
+        for (key, _) in &next {
+            if !old.iter().any(|(k, _)| k == key) {
+                global
+                    .register(*key)
+                    .map_err(|_| format!("快捷键 {key} 被占用"))?;
+                added.push(*key);
+            }
+        }
+        save()
+    })();
+    if let Err(e) = result {
+        for key in added {
+            let _ = global.unregister(key);
+        }
+        return Err(e);
+    }
+    for (key, _) in old {
+        if !next.iter().any(|(k, _)| *k == key) {
+            let _ = global.unregister(key);
+        }
+    }
+    *KEYS.lock().map_err(err)? = next;
+    Ok(())
+}
+
+// 系统全局事件和前台 WebView 键盘事件可能同时到达。仅合并不同来源的同次按键，
+// 保留用户有意的快速连续按键，并且只执行操作系统已成功注册的组合。
+pub fn trigger(app: &AppHandle, key: Shortcut, local: bool) -> Result<(), String> {
+    use std::time::Instant;
+    static LAST: Mutex<Option<(Shortcut, bool, Instant)>> = Mutex::new(None);
+    let action = KEYS
+        .lock()
+        .map_err(err)?
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, name)| *name);
+    if action.is_none() {
+        return Err("快捷键未注册".into());
+    }
+    {
+        let mut last = LAST.lock().map_err(err)?;
+        if last.as_ref().is_some_and(|(k, source, at)| {
+            *k == key && *source != local && at.elapsed().as_millis() < 120
+        }) {
+            *last = None;
+            return Ok(());
+        }
+        *last = Some((key, local, Instant::now()));
+    }
+    match action {
+        Some("quickMemo") => quick(app, json!({"dueAt":null,"groupId":""})),
+        Some("openMain") => main_window(app, true),
+        Some("notch") => toggle(app),
+        Some("quota") => {
+            let enabled =
+                app.state::<Mutex<Store>>().lock().map_err(err)?.config["notch"]["enabled"] == true;
+            if enabled {
+                app.run_on_main_thread(|| unsafe { tm_quota() })
+                    .map_err(err)
+            } else {
+                open_quota(app, Value::Null)
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
+pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri_plugin_global_shortcut::Builder::new()
+        .with_handler(|app, key, event| {
+            if event.state() != ShortcutState::Pressed {
+                return;
+            }
+            let handle = app.clone();
+            let key = *key;
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(e) = trigger(&handle, key, false) {
+                    eprintln!("快捷键操作失败 {e}");
+                }
+            });
+        })
+        .build()
+}
+
+pub fn main_window(app: &AppHandle, toggle: bool) -> Result<(), String> {
+    let main = match app.get_webview_window("main") {
+        Some(w) => w,
+        None => WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])
+            .map_err(err)?
+            .build()
+            .map_err(err)?,
+    };
+    if toggle && main.is_focused().unwrap_or(false) && main.is_visible().unwrap_or(false) {
+        return main.hide().map_err(err);
+    }
+    main.unminimize().map_err(err)?;
+    main.show().map_err(err)?;
+    main.set_focus().map_err(err)
+}
+
+pub fn close(app: &AppHandle) -> Result<(), String> {
+    app.run_on_main_thread(|| unsafe { tm_close() })
+        .map_err(err)
+}
+pub fn toggle(app: &AppHandle) -> Result<(), String> {
+    app.run_on_main_thread(|| unsafe { tm_toggle() })
+        .map_err(err)
+}
+
+#[no_mangle]
+extern "C" fn tm_state(expanded: bool, keyboard: bool, quota: bool) {
+    if let Some(app) = APP.get() {
+        let _ = app.emit_to(
+            "notch",
+            "notch:state",
+            json!({"expanded":expanded,"keyboardOpened":keyboard,"quota":quota,"inset":0}),
+        );
+    }
+}
+
+// 首次进入感应区才初始化 WebView。等待页面完成事件订阅后再显示，避免空白闪烁。
+#[no_mangle]
+extern "C" fn tm_request_panel() {
+    if let Some(app) = APP.get() {
+        if app.get_webview_window("notch").is_some() {
+            return;
+        }
+        let handle = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Err(e) = floating(&handle, false) {
+                eprintln!("刘海初始化失败 {e}");
+                let _ = close(&handle);
+            }
+        });
+    }
+}
+
+#[no_mangle]
+extern "C" fn tm_release_panel() {
+    if let Some(w) = APP.get().and_then(|app| app.get_webview_window("notch")) {
+        let _ = w.destroy();
+    }
+}
+
+fn floating(app: &AppHandle, quick: bool) -> Result<(), String> {
+    let (label, page, width, height) = if quick {
+        ("quick", "quick-memo.html", 520., 190.)
+    } else {
+        ("notch", "notch.html", 480., 284.)
+    };
+    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
+        .title(if quick {
+            "极速备忘"
+        } else {
+            "刘海待办"
+        })
+        .visible(false)
+        .focused(false)
+        .accept_first_mouse(true)
+        .decorations(false)
+        .resizable(false)
+        .transparent(true)
+        .shadow(quick)
+        .always_on_top(true)
+        .inner_size(width, height)
+        .build()
+        .map_err(err)?;
+    if quick {
+        attach(&window, true)?;
+        window.show().map_err(err)?;
+        window.set_focus().map_err(err)?;
+    }
+    Ok(())
+}
+
+pub fn attach(win: &tauri::WebviewWindow, quick: bool) -> Result<(), String> {
+    // with_webview 保证指针仅在主线程、窗口存活时使用。
+    win.with_webview(move |webview| unsafe {
+        tm_attach(webview.ns_window(), webview.inner(), quick);
+    })
+    .map_err(err)
+}
+
+pub fn quick(app: &AppHandle, context: Value) -> Result<(), String> {
+    static OPEN: Mutex<()> = Mutex::new(());
+    let _creating = OPEN.lock().map_err(err)?;
+    if let Some(w) = app.get_webview_window("quick") {
+        w.set_focus().map_err(err)?;
+        return w.emit("quickMemo:focus", ()).map_err(err);
+    }
+    {
+        let state = app.state::<Mutex<Store>>();
+        let mut store = state.lock().map_err(err)?;
+        store.quick = context;
+        store.saving = false;
+    }
+    floating(app, true)
+}
+
+pub fn quota_available() -> bool {
+    KEYS.lock()
+        .is_ok_and(|keys| keys.iter().any(|(_, name)| *name == "quota"))
+}
+pub fn quota_view(app: &AppHandle, mode: bool) -> Result<(), String> {
+    app.run_on_main_thread(move || unsafe { tm_quota_view(mode) })
+        .map_err(err)
+}

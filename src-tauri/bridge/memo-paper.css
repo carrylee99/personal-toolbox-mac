@@ -1,0 +1,272 @@
+/* 只有每日备忘与外观预览消费这些变量，旧配置沿用标准档。 */
+:root {
+  --memo-heading: 20px; --memo-task: 14px; --memo-meta: 12px; --memo-title: 24px; --memo-body: 15px;
+  --memo-row: 60px; --memo-check: 20px; --memo-leading: 1.75;
+}
+:root[data-memo-font="compact"] {
+  --memo-heading: 18px; --memo-task: 13px; --memo-meta: 11px; --memo-title: 20px; --memo-body: 13px;
+  --memo-row: 54px; --memo-check: 19px; --memo-leading: 1.65;
+}
+:root[data-memo-font="comfort"] {
+  --memo-heading: 22px; --memo-task: 16px; --memo-meta: 13px; --memo-title: 28px; --memo-body: 17px;
+  --memo-row: 68px; --memo-check: 22px; --memo-leading: 1.8;
+}
+:root[data-memo-font="large"] {
+  --memo-heading: 24px; --memo-task: 18px; --memo-meta: 14px; --memo-title: 32px; --memo-body: 19px;
+  --memo-row: 76px; --memo-check: 24px; --memo-leading: 1.85;
+}
+[data-settings-pane="appearance"] > .settings-card { min-height: 0; }
+#memoFontSettings .setting-block-head { display: flex; align-items: center; justify-content: space-between; }
+#memoFontSettings button { background: transparent; color: var(--muted); border: 0; box-shadow: none; transform: none; }
+#memoFontSettings button:enabled:hover { background: var(--surface-tint); color: var(--text); }
+#memoFontSettings button:focus-visible { outline: 2px solid var(--sky); outline-offset: -2px; }
+#memoFontSettings #memoFontReset { padding: 4px 8px; font-size: 12px; min-height: 26px; }
+#memoFontOptions { display: grid; grid-template-columns: repeat(4,1fr); gap: 3px; padding: 3px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; }
+#memoFontOptions button { border-radius: 7px; padding: 6px; font-size: 13px; }
+#memoFontOptions button[aria-pressed=true] { background: var(--accent-soft); color: var(--text); font-weight: 600; }
+.memo-font-preview { display: grid; grid-template-columns: 34% 1fr; align-items: center; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.memo-font-preview > div { display: grid; gap: 5px; padding: 16px; font-size: var(--memo-task); line-height: 1.4; }
+.memo-font-preview small { font-size: var(--memo-meta); color: var(--muted); }
+.memo-font-preview > div + div { font-size: var(--memo-title); border-left: 1px solid var(--line); }
+.memo-font-preview span { font-size: var(--memo-body); line-height: var(--memo-leading); }
+
+/* 三栏只调整布局。配色、系统控件和侧栏状态全部跟随当前应用主题。 */
+:root .app-shell:has(#memoModule.is-active) {
+  grid-template-columns: clamp(86px,8.72vw,134px) minmax(0,1fr);
+  transition: none;
+}
+.app-shell:has(#memoModule.is-active) .app-sidebar {
+  padding: 46px 0 22px;
+  gap: 30px;
+}
+.app-shell:has(#memoModule.is-active) .brand {
+  display: flex; flex-direction: column; gap: 8px; padding: 0;
+}
+.app-shell:has(#memoModule.is-active) .brand div { display: block; }
+.app-shell:has(#memoModule.is-active) .brand h1 { font-size: 13px; font-weight: 650; }
+.app-shell:has(#memoModule.is-active) .brand img { width: 29px; height: 29px; box-shadow: none; }
+.app-shell:has(#memoModule.is-active) :is(.sidebar-toggle,.nav-label) { display: none; }
+.app-shell:has(#memoModule.is-active) .module-nav {
+  flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px;
+}
+.app-shell:has(#memoModule.is-active) .nav-button {
+  padding: 0; display: grid;
+  place-items: center; justify-content: center; width: 54px; min-height: 52px; border-radius: 12px; box-shadow: none;
+}
+.app-shell:has(#memoModule.is-active) .nav-button:hover { transform: none; }
+:root[data-theme="dark"] .app-shell:has(#memoModule.is-active) .nav-button.is-active::after { color: #b2b6ff; }
+.app-shell:has(#memoModule.is-active) .nav-icon { width: 25px; height: 25px; color: inherit; stroke-width: 1.85; }
+.app-shell:has(#memoModule.is-active) [data-module=settings] { margin-top: auto; --icon: url("./tabler/settings.svg"); }
+.app-shell:has(#memoModule.is-active) [data-module=memo] { --icon: url("./tabler/notes.svg"); }
+.app-shell:has(#memoModule.is-active) :is([data-module=settings],[data-module=memo]) svg { display: none; }
+
+#memoModule.is-active {
+  display: grid; grid-template-columns: clamp(302px,29.5vw,452px) minmax(0,1fr);
+  grid-template-rows: auto minmax(0,1fr); padding: 0; gap: 0;
+  background: var(--bg); color: var(--text);
+}
+#memoModule button {
+  background: transparent; border: 0; color: var(--muted); box-shadow: none; border-radius: 9px;
+  font-weight: 500; transform: none;
+}
+#memoModule button:hover { background: var(--surface-tint); color: var(--text); }
+#memoModule :is(input,textarea,select) {
+  min-width: 0; padding: 0; background: transparent; border: 0; color: var(--text);
+  box-shadow: none; caret-color: var(--sky); border-radius: 0;
+}
+#memoModule :is(input,textarea)::placeholder { color: var(--muted); }
+#memoModule :focus-visible { outline: 2px solid var(--sky); outline-offset: -2px; }
+#memoModule :is(input,textarea,select):focus { outline: none; }
+#memoModule > .module-head {
+  display: grid; grid-template-columns: 1fr auto; gap: 21px 8px; align-items: center;
+  padding: clamp(32px,5.75vh,60px) 20px 17px 23px;
+}
+#memoModule h2 { font-size: var(--memo-heading); font-weight: 700; line-height: 36px; color: var(--text); }
+#memoSummary { display: none; }
+#memoModule .module-actions { grid-column: 1/-1; grid-row: 2; display: flex; gap: 10px; min-width: 0; flex-wrap: nowrap; }
+#memoModule .paper-icon, #memoGroups .group-more {
+  display: grid; place-items: center; width: 36px; height: 36px; padding: 0; font-size: 0;
+}
+.app-shell:has(#memoModule.is-active) .nav-button:is([data-module=settings],[data-module=memo])::after,
+#memoModule :is(#paperRestore,.paper-icon,.group-more,#memoSearchLabel,.paper-fields label,.saved)::before,
+#memoModule .paper-choice::after, #memoModule :is(.is-completed .check-button,#paperCheck[aria-pressed=true])::after {
+  content: ""; display: block; width: var(--size,21px); height: var(--size,21px); flex: none;
+  background: currentColor; -webkit-mask: var(--icon) center/contain no-repeat; mask: var(--icon) center/contain no-repeat;
+}
+.app-shell:has(#memoModule.is-active) .nav-button { --size: 26px; }
+#memoModule #paperNew, #memoModule #paperStart, #memoModule #paperApply { background: var(--accent); color: white; --icon: url("./tabler/edit.svg"); }
+#memoModule :is(#paperNew,#paperStart,#paperApply):hover { background: var(--accent-strong); }
+#memoModule #memoSearchLabel {
+  display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 0 10px; height: 37px;
+  --icon: url("./tabler/search.svg"); --size: 19px; border-radius: 9px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--muted); box-shadow: none;
+}
+#memoModule #memoSearchInput { flex: 1; width: 0; font-size: 14px; }
+#memoModule :is(#memoSearchLabel,#memoForm,.paper-choice):focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+#memoGroups { margin: 0; }
+#memoGroups .group-more { --icon: url("./tabler/adjustments-horizontal.svg"); --size: 24px; }
+#memoGroups .memo-group-tabs > :not(.group-more) { display: none; }
+#memoGroups .group-popup, #paperMenu, #paperDate {
+  width: 264px; border-radius: 12px; background: var(--surface); color: var(--text); padding: 8px;
+  border: 1px solid var(--line); box-shadow: var(--shadow);
+}
+#memoGroups .group-popup input { padding: 5px 8px; border: 1px solid var(--line-strong); border-radius: 6px; }
+#memoGroups .group-tab[aria-pressed=true], #memoModule #paperFilter, #memoCompletedFilters button[aria-pressed=true] {
+  background: var(--accent-soft); color: var(--text);
+}
+#memoGroups .group-manage-link { color: var(--sky); }
+#memoModule #paperFilter { grid-column: 1/-1; justify-self: start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#memoModule #memoListView { display: flex; flex-direction: column; overflow: hidden; gap: 0; padding: 0; }
+#memoModule .memo-subtabs {
+  display: flex; width: auto; margin: 0 17px 15px 20px; padding: 0; gap: 4px;
+  box-shadow: none; border: 0; background: transparent;
+}
+#memoModule .memo-subtabs button { padding: 6px 14px; min-height: 34px; font-size: 14px; font-weight: 550; }
+#memoModule .memo-subtabs button.is-active { background: var(--accent); color: #fff; }
+#memoModule .memo-tab-count { display: none; }
+:root[data-theme="dark"] #memoModule .memo-subtabs button.is-active {
+  background: var(--accent-soft); color: #d0d2ff;
+}
+:root[data-theme="dark"] #memoModule .note-item.is-selected {
+  background: var(--accent-softer); box-shadow: inset 2px 0 0 var(--accent-strong);
+}
+:root[data-theme="dark"] #memoModule :is(.is-completed .check-button,#paperCheck[aria-pressed=true]) {
+  color: var(--pass); background: var(--surface-tint); border-color: var(--pass);
+}
+#memoCompletedFilters { margin: -5px 16px 10px; gap: 4px; }
+#memoCompletedRange { margin-left: 8px; }
+#memoModule #memoForm { margin: 0 16px 10px; padding: 7px 10px; border: 1px solid var(--accent); background: var(--surface); box-shadow: none; }
+#memoModule #memoInput { font-size: var(--memo-task); width: 100%; }
+#memoModule #memoList { display: block; overflow: auto; padding: 0 9px 18px; flex: 1; }
+#memoModule :is(.memo-group,.note-stack,.empty-state) {
+  border: none; box-shadow: none; background: transparent; padding: 0; gap: 0; min-width: 0;
+}
+#memoModule .empty-state { color: var(--muted); font-size: 14px; padding: 16px; }
+#memoModule .memo-group:not(.is-collapsible) .memo-group-head { display: none; }
+#memoModule .memo-group-head { padding: 2px 12px; }
+#memoModule .note-item {
+  position: relative; align-items: center; padding: 6px 13px; grid-template-columns: var(--memo-check) minmax(0,1fr);
+  border: 0; border-radius: 12px; background: transparent; box-shadow: none;
+  min-height: var(--memo-row); gap: 10px;
+}
+#memoModule .note-item:hover { background: var(--surface-soft); }
+#memoModule .note-item.is-selected { background: var(--accent-soft); }
+#memoModule .note-title { font-size: var(--memo-task); font-weight: 600; line-height: 1.45; }
+#memoModule .note-content { grid-template-columns: minmax(0,1fr); gap: 3px; }
+#memoModule .paper-meta { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: var(--memo-meta); color: var(--muted); }
+#memoModule .group-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.paper-meta span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#memoModule .paper-meta time { font: inherit; color: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.paper-meta time::before { content: "·"; margin-right: 7px; }
+#memoModule .paper-meta time.overdue, #memoModule #paperDelete, #paper #paperDueLabel.overdue, #paper #paperStatus.failed { color: var(--fail); }
+#memoModule .check-button {
+  display: grid; place-items: center; padding: 0; width: var(--memo-check); height: var(--memo-check); min-width: 0; min-height: 0;
+  border: 1.6px solid var(--muted); border-radius: 50%; --icon: url("./tabler/check.svg"); --size: 18px;
+}
+#memoModule .check-button:hover { background: var(--accent-soft); border-color: var(--accent); }
+#memoModule .is-completed .check-button, #paper #paperCheck[aria-pressed=true] {
+  color: white; border-color: var(--accent); background: var(--accent);
+}
+
+/* 编辑器与列表独立滚动，标题最长占三行，菜单和日期不遮挡编辑焦点。 */
+#paper {
+  grid-column: 2; grid-row: 1/3; min-width: 0; display: flex; flex-direction: column;
+  background: var(--surface); border-left: 1px solid var(--line); padding: 0 clamp(26px,3.1vw,54px);
+}
+#paper .paper-tools {
+  display: flex; position: relative; align-items: center; justify-content: flex-end;
+  height: clamp(64px,10.5vh,88px); gap: 14px; margin-right: -12px; flex: none;
+}
+#paper #paperStatus { font-size: 13px; display: flex; align-items: center; gap: 5px; padding: 4px; opacity: 1; cursor: default; background: none; }
+#paper #paperStatus.saved::before { --icon: url("./tabler/check.svg"); --size: 18px; color: var(--pass); }
+#paper #paperStatus.failed { cursor: pointer; }
+#paper #pushMemoFeishuButton { --icon: url("./tabler/upload.svg"); --size: 23px; }
+#paperShare { position: relative; }
+#paperShareTip {
+  position: absolute; z-index: 3; top: calc(100% + 5px); right: -14px; pointer-events: none;
+  white-space: nowrap; padding: 5px 9px; border: 1px solid var(--line-strong); border-radius: 6px;
+  background: var(--surface-soft); color: var(--text); font: 12px/1.5 -apple-system, sans-serif;
+  box-shadow: 0 4px 12px #0003;
+}
+#paperMore { --icon: url("./tabler/dots.svg"); --size: 24px; }
+#paper #paperMenu { position: absolute; top: 78%; right: 0; width: 172px; display: grid; z-index: 2; }
+#paper #paperMenu button { text-align: left; padding: 8px 10px; }
+#paperBlank { margin: auto; display: grid; gap: 20px; text-align: center; color: var(--muted); }
+#paperEditor { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.paper-heading { display: flex; gap: 12px; align-items: flex-start; margin: 12px 0 18px; }
+#paper #paperTitle {
+  flex: 1; font-weight: 700; letter-spacing: -.5px; font-size: var(--memo-title); line-height: 1.34;
+  max-height: 4.02em; min-height: 1.34em; resize: none; overflow-wrap: anywhere;
+}
+#paper #paperCheck { margin-top: .17em; height: 1em; width: 1em; font-size: var(--memo-title); border-width: 2px; --size: .75em; flex: none; }
+#paper .paper-fields {
+  display: grid; grid-template-columns: 136px minmax(0,1fr); gap: 8px;
+  border-bottom: 1px solid var(--line); padding-bottom: 23px; align-items: center;
+  font-size: var(--memo-task); flex: none;
+}
+#paper .paper-fields label, #paper .paper-choice {
+  display: flex; gap: 12px; align-items: center; color: var(--muted);
+  --icon: url("./tabler/tag.svg"); --size: 20px;
+}
+#paper #paperDeadlineLabel { --icon: url("./tabler/calendar.svg"); }
+#paper .paper-choice {
+  font-size: inherit; position: relative; color: var(--text); gap: 9px; width: fit-content; max-width: 100%;
+  min-height: 35px; padding: 5px 7px; margin-left: -7px; cursor: pointer; border-radius: 7px;
+}
+#paper .paper-choice:hover { background: var(--surface-tint); }
+#paper .paper-choice::after { --icon: url("./tabler/chevron-down.svg"); --size: 17px; color: var(--muted); }
+#paperGroupName { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+#paperGroup { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.paper-time { position: relative; }
+#paper #paperDate { position: absolute; right: 0; top: 100%; display: flex; gap: 6px; align-items: center; width: 365px; z-index: 1; font-size: 14px; }
+#paper #paperDue { flex: 1; border-radius: 6px; padding: 6px; border: 1px solid var(--line-strong); }
+#paper #paperDue:focus { border-color: var(--accent); }
+#paperBody { min-height: 0; flex: 1; }
+#paper #paperText, #paperRead {
+  display: block; width: 100%; height: 100%; overflow: auto; resize: none; cursor: text;
+  font-size: var(--memo-body); line-height: var(--memo-leading); padding: 1.2em 0; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+#paperRead h3 { font-size: 1.3em; line-height: 1.5; margin: 0 0 12px; color: var(--sky); font-weight: 650; }
+#paperRead div:empty { height: 1.65em; }
+#paperRead .list-start { margin-top: .6em; }
+#paperRead.blank { color: var(--muted); }
+#paperStamp { color: var(--muted); font-size: var(--memo-meta); padding: 10px 0 28px; }
+@media (max-width: 1030px) {
+  #memoModule .memo-subtabs button { padding-inline: 10px; }
+  #memoModule .note-item { padding-inline: 10px; gap: 9px; }
+  #paper .paper-fields { grid-template-columns: 116px minmax(0,1fr); }
+}
+@media (max-height: 680px) {
+  #memoModule > .module-head { gap: 10px; padding-block: 32px 12px; }
+  #memoModule .memo-subtabs { margin-bottom: 9px; }
+  #paper .paper-heading { margin: 6px 0 12px; }
+  #paper .paper-fields { padding-bottom: 12px; gap: 4px; }
+  #paperStamp { padding-bottom: 15px; }
+}
+
+#memoModule :is(#paperRestore,.paper-restore-row) {
+  --icon: url("./tabler/arrow-back-up.svg"); --size: 18px; color: var(--sky);
+}
+#memoModule .paper-restore-row {
+  width: 30px; height: 30px; min-height: 30px; position: absolute; right: 8px;
+  top: calc(50% - 15px); opacity: 0; pointer-events: none;
+}
+#memoModule .note-item:is(:hover,:focus-within) .paper-restore-row { opacity: 1; pointer-events: auto; }
+#memoModule .note-item:has(.paper-restore-row):is(:hover,:focus-within) .note-content { padding-right: 30px; }
+#memoModule #paperRestore {
+  display: flex; align-items: center; gap: 5px; padding: 6px 10px;
+  font-size: 13px; background: var(--accent-softer, var(--accent-soft)); color: var(--text);
+}
+#memoModule :is(#paperRestore,.paper-restore-row):hover { background: var(--accent-soft); }
+#memoModule #paperRestore:disabled, #memoModule .paper-restore-row:disabled { opacity: .5; }
+#paperNotices {
+  position: fixed; z-index: 100; bottom: 24px; left: 50%; transform: translateX(-50%);
+  display: grid; gap: 6px; justify-items: center; pointer-events: none;
+}
+#paperNotices > div {
+  display: flex; align-items: center; gap: 16px; padding: 7px 8px 7px 16px; pointer-events: auto;
+  color: var(--text); background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: 12px; box-shadow: var(--shadow); font-size: 14px;
+}
+#paperNotices button { color: var(--text); background: var(--accent-soft); border: none; padding: 5px 12px; }
+#paperNotices button:hover { color: var(--text); background: var(--surface-tint); }
