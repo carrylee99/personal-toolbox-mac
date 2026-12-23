@@ -180,7 +180,7 @@
 #paper #paperStatus { font-size: 13px; display: flex; align-items: center; gap: 5px; padding: 4px; opacity: 1; cursor: default; background: none; }
 #paper #paperStatus.saved::before { --icon: url("./tabler/check.svg"); --size: 18px; color: var(--pass); }
 #paper #paperStatus.failed { cursor: pointer; }
-#paper #pushMemoFeishuButton { --icon: url("./tabler/upload.svg"); --size: 23px; }
+#memoModule #pushMemoFeishuButton { --icon: url("./tabler/upload.svg"); --size: 23px; }
 #paperShare { position: relative; }
 #paperShareTip {
   position: absolute; z-index: 3; top: calc(100% + 5px); right: -14px; pointer-events: none;
@@ -270,3 +270,105 @@
 }
 #paperNotices button { color: var(--text); background: var(--accent-soft); border: none; padding: 5px 12px; }
 #paperNotices button:hover { color: var(--text); background: var(--surface-tint); }
+
+/* 分栏保留常驻编辑器，另两种布局共用一套全宽工具栏。 */
+#paperViews {
+  display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--surface-tint);
+}
+#memoModule #paperViews button {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 30px; padding: 4px 11px; border-radius: 7px; font-size: 13px; white-space: nowrap;
+}
+#memoModule #paperViews button:hover { background: var(--surface-soft); }
+#memoModule #paperViews button[aria-pressed=true] {
+  color: var(--text); background: var(--surface); box-shadow: 0 1px 3px #0002; font-weight: 600;
+}
+#paperViews button::before {
+  content: ""; width: 16px; height: 16px; background: currentColor;
+  -webkit-mask: var(--icon) center/contain no-repeat; mask: var(--icon) center/contain no-repeat;
+}
+#paperViews [data-view=split] { --icon: url("./tabler/layout-columns.svg"); }
+#paperViews [data-view=cards] { --icon: url("./tabler/layout-grid.svg"); }
+#paperViews [data-view=list]::before {
+  width: 13px; height: 1.5px; border-radius: 1px; box-shadow: 0 5px, 0 -5px;
+  -webkit-mask: none; mask: none;
+}
+#paper .paper-tools #paperViews { margin-left: auto; }
+#paperClose { --icon: url("./tabler/x.svg"); margin-right: auto; }
+#memoModule .paper-snippet { display: none; }
+#memoModule.is-active:not([data-view=split]) {
+  --gutter: clamp(24px, 3vw, 52px);
+  grid-template-columns: minmax(0,1fr); position: relative;
+}
+#memoModule:not([data-view=split]) > .module-head {
+  display: flex; flex-wrap: wrap; gap: 12px; padding: clamp(32px,5vh,48px) var(--gutter) 20px;
+  justify-content: flex-start;
+}
+#memoModule:not([data-view=split]) > .module-head > div:first-child { margin-right: auto; }
+#memoModule:not([data-view=split]) .module-actions { width: clamp(210px,24vw,380px); }
+#memoModule:not([data-view=split]) #paperFilter { order: 1; margin-right: 70%; }
+#memoModule:not([data-view=split]) #paperRestoreAll {
+  color: var(--sky); font-size: 13px; padding: 6px 8px; white-space: nowrap;
+}
+#memoModule:not([data-view=split]) .memo-subtabs { margin: 0 var(--gutter) 16px; }
+#memoModule:not([data-view=split]) :is(#memoCompletedFilters,#memoForm) { margin-inline: var(--gutter); }
+#memoModule:not([data-view=split]) #memoList { padding: 0 var(--gutter) 24px; }
+#memoModule:not([data-view=split]) .memo-group + .memo-group { margin-top: 18px; }
+#memoModule:not([data-view=split]) .memo-group-head { padding: 4px 0 10px; }
+#memoModule:not([data-view=split]) .paper-snippet {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden;
+  font-size: var(--memo-meta); line-height: 1.55; overflow-wrap: anywhere; color: var(--muted); margin: 0;
+}
+#memoModule:not([data-view=split]) .paper-meta span { max-width: 38%; }
+#memoModule:not([data-view=split]) .paper-meta time { margin-left: auto; }
+#memoModule:not([data-view=split]) .paper-meta time::before { display: none; }
+#memoModule[data-view=list] .note-item {
+  gap: 14px; padding: 10px 14px; border-bottom: 1px solid var(--line); border-radius: 0;
+}
+#memoModule[data-view=list] .note-content {
+  grid-template-columns: minmax(0,1fr) minmax(300px,36%); column-gap: 24px; align-items: center;
+}
+#memoModule[data-view=list] .paper-meta { grid-column: 2; grid-row: 1 / span 2; }
+#memoModule[data-view=list] .note-title:has(+ .paper-meta) { grid-row: 1 / span 2; }
+#memoModule[data-view=list] .note-item:has(.paper-restore-row) .note-content { padding-right: 34px; }
+#memoModule[data-view=cards] .note-stack {
+  grid-template-columns: repeat(auto-fill, minmax(max(258px, calc(var(--memo-task) * 17)),1fr));
+  gap: 15px; border: 0;
+}
+#memoModule[data-view=cards] .note-item {
+  grid-template-columns: minmax(0,1fr); align-items: stretch; padding: 17px 18px;
+  background: var(--surface); border: 1px solid var(--line); min-height: calc(var(--memo-row) * 1.95);
+}
+#memoModule[data-view=cards] .note-item:has(.paper-snippet) { min-height: calc(var(--memo-row) * 2.8); }
+#memoModule[data-view=cards] .note-item:hover { border-color: var(--line-strong); background: var(--surface-soft); }
+#memoModule[data-view=cards] #memoList .note-item.is-selected {
+  background: var(--accent-softer, var(--accent-soft)); border-color: var(--accent); box-shadow: none;
+}
+#memoModule[data-view=cards] .note-item > .check-button { position: absolute; top: 15px; left: 17px; }
+#memoModule[data-view=cards] .note-content { grid-template-rows: auto 1fr auto; gap: 11px; }
+#memoModule[data-view=cards] .note-title {
+  padding-left: calc(var(--memo-check) + 10px); white-space: normal; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: calc(var(--memo-task) + 1px);
+}
+#memoModule[data-view=cards] .paper-snippet {
+  -webkit-line-clamp: 3; align-self: start; font-size: calc(var(--memo-meta) + 1px);
+}
+#memoModule[data-view=cards] .paper-meta { grid-row: 3; border-top: 1px solid var(--line); padding-top: 11px; }
+#memoModule[data-view=cards] .paper-restore-row { top: 11px; right: 10px; }
+#memoModule[data-view=cards] .note-item:has(.paper-restore-row) .note-title { padding-right: 26px; }
+#memoModule[data-view=cards] .note-item:has(.paper-restore-row) .note-content { padding-right: 0; }
+#paperShade { position: absolute; inset: 0; z-index: 10; background: #0005; }
+#memoModule:not([data-view=split]) #paper {
+  position: absolute; inset: 0 0 0 auto; z-index: 11; width: clamp(520px,55vw,780px);
+  grid-area: auto; box-shadow: -8px 0 30px #0002;
+}
+@media (max-width: 1090px) {
+  #memoModule #paperViews button { padding-inline: 9px; }
+  #paper .paper-tools { gap: 8px; }
+  #paperViews button::before { display: none; }
+  #memoModule:not([data-view=split]) > .module-head { column-gap: 8px; }
+}
+/* 全局的极短过渡仍会推迟网格重排，定位选中项时应使用新视图的实际高度。 */
+@media (prefers-reduced-motion: reduce) {
+  #memoModule, #memoModule * { transition-property: none; }
+}
