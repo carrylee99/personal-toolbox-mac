@@ -111,6 +111,9 @@ struct Settings {
     order: Vec<String>,
     hidden: Vec<String>,
     picks: HashMap<String, String>,
+    // 旧配置没有该字段，保持刘海默认展示 Claude / GPT 共享额度。
+    #[serde(default, rename = "hideNotchClaude")]
+    hide_notch_claude: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -124,6 +127,7 @@ impl Default for Settings {
             order: NAMES.iter().map(|k| k.to_string()).collect(),
             hidden: vec![],
             picks: HashMap::new(),
+            hide_notch_claude: false,
         }
     }
 }
