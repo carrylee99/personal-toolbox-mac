@@ -27,6 +27,7 @@
         setNotchHoverDelay: fail,
         setVaultPath: fail,
         setShortcuts: fail,
+        setMemoFontSize: fail,
         setTheme: fail,
         setOpenAtLogin: fail,
         setMemoSettings: fail,
@@ -61,6 +62,8 @@
         moveGroup: fail,
         deleteGroup: fail,
         createNote: fail,
+        restoreDelayed: fail,
+        undoRestore: fail,
         updateNote: fail,
         toggleNote: fail,
         deleteNote: fail,
@@ -105,6 +108,9 @@
       textDiff: mergeModuleApi(fallback.textDiff, sourceApi.textDiff)
     };
   }
+
+  const quota = window.aiQuota;
+  if (quota) validModules.add("quota");
 
   function readStoredActiveModule() {
     const stored = window.localStorage.getItem(activeModuleStorageKey);
@@ -915,6 +921,7 @@
 
   async function loadConfig() {
     state.config = await api.config.get();
+    memoPaper?.applyFont(state.config?.memoFontSize);
     applyTheme(state.config && state.config.theme);
   }
 
@@ -988,6 +995,7 @@
     document.querySelectorAll(".nav-button").forEach((button) => {
       button.classList.toggle("is-active", button.dataset.module === state.activeModule);
     });
+    quota?.activate(state.activeModule === "quota");
     refs.dashboardModule.classList.toggle("is-active", state.activeModule === "dashboard");
     refs.smokeModule.classList.toggle("is-active", state.activeModule === "smoke");
     refs.memoModule.classList.toggle("is-active", state.activeModule === "memo");
@@ -1058,9 +1066,9 @@
       return;
     }
 
-    refs.dailyPoemTitle.textContent = state.dailyPoem.title + " · 毛泽东";
+    refs.dailyPoemTitle.textContent = state.dailyPoem.title + " · " + (state.dailyPoem.author || "毛泽东");
     refs.dailyPoemContent.textContent = state.dailyPoem.content || "-";
-    refs.dailyPoemSource.textContent = (state.dailyPoem.cached ? "本地缓存" : "实时联网读取") + " · 来源：" +
+    refs.dailyPoemSource.textContent = state.dailyPoem.offline ? "离线选诗 · 联网读取暂不可用" : (state.dailyPoem.cached ? "本地缓存" : "实时联网读取") + " · 来源：" +
       state.dailyPoem.sourceName +
       " · " +
       state.dailyPoem.sourceUrl;
@@ -2160,6 +2168,10 @@
   }
 
   function openMemoDrawer(noteId) {
+    if (memoPaper) {
+      memoPaper.select(noteId);
+      return;
+    }
     state.selectedMemoId = noteId;
     state.memoDrawerOpen = true;
     renderMemo();
@@ -2202,7 +2214,7 @@
 
   async function toggleMemoNote(note) {
     await api.memo.toggleNote(note.id, !note.completed);
-    state.selectedMemoId = note.id;
+    if (!memoPaper) state.selectedMemoId = note.id;
     await loadMemo();
     renderMemo();
     setToast(note.completed ? "已恢复到待办" : "已完成");
@@ -2238,14 +2250,21 @@
       const note = await api.memo.createNote({ title, detail: "", groupId: state.memoGroupId === "all" ? "" : state.memoGroupId });
       await loadMemo();
       if (state.selectedMemoId === selectedBeforeCreate && state.memoDrawerOpen === drawerOpenBeforeCreate) {
+        if (memoPaper) {
+          setMemoSubTab("all");
+          state.memoSearch = "";
+          refs.memoSearchInput.value = "";
+        }
         state.selectedMemoId = note.id;
         state.memoDrawerOpen = false;
       }
       renderMemo();
+      memoPaper?.created(note.id);
       setToast("备忘已创建");
     } catch (error) {
       console.error(error);
       refs.memoInput.value = title;
+      refs.memoForm.hidden = false;
       setToast("创建备忘失败：" + error.message, true);
       refs.memoInput.focus();
     }
@@ -2277,6 +2296,12 @@
   }
 
   function renderMemoListView() {
+    fillMemoList();
+    // 搜索、上周筛选、分组折叠和跨窗口刷新都以本次可见列表为准。
+    memoPaper?.sync();
+  }
+
+  function fillMemoList() {
     refs.memoList.replaceChildren();
     const filtered = getFilteredMemoNotes();
     const completedFilters = $("memoCompletedFilters");
@@ -2430,6 +2455,14 @@
     const title = document.createElement("strong");
     title.className = "note-title";
     title.textContent = getMemoTitle(note);
+    if (memoPaper) {
+      content.append(title, memoPaper.metadata(note));
+      item.dataset.noteId = note.id;
+      item.setAttribute("aria-label", getMemoTitle(note));
+      item.append(toggle, content);
+      if (state.memoSubTab === "delayed") item.append(memoPaper.restoreButton(note));
+      return item;
+    }
     const detail = document.createElement("p");
     detail.className = "note-preview";
     detail.textContent = getMemoDetail(note);
@@ -2653,6 +2686,11 @@
     refs.previewNotchButton.disabled = !refs.notchEnabledInput.checked;
     refs.notchHoverDelayInput.value = (state.config.notch?.hoverDelayMs ?? 2000) / 1000;
     const notchShortcut = state.config.shortcuts?.notch || "Alt+T";
+    if (quota) {
+      const key = state.config.shortcuts?.quota || "Alt+A";
+      quota.shortcut.dataset.accelerator = key;
+      quota.shortcut.value = acceleratorToDisplay(key);
+    }
     refs.notchShortcutInput.dataset.accelerator = notchShortcut;
     refs.notchShortcutInput.value = acceleratorToDisplay(notchShortcut);
 
@@ -2705,7 +2743,9 @@
     const quickMemo = refs.quickMemoShortcutInput.dataset.accelerator || "Alt+Q";
     const openMain = refs.openMainShortcutInput.dataset.accelerator || "Alt+M";
     const notch = refs.notchShortcutInput.dataset.accelerator || "Alt+T";
-    state.config = await api.config.setShortcuts({ quickMemo, openMain, notch });
+    const keys = { quickMemo, openMain, notch };
+    if (quota) keys.quota = quota.shortcut.dataset.accelerator || "Alt+A";
+    state.config = await api.config.setShortcuts(keys);
     renderSettings();
     setToast("快捷键已保存");
   }
@@ -2954,6 +2994,19 @@
   }
 
   function bindEvents() {
+    // 前台窗口收到的快捷键沿用录制时的物理键位，录制输入框优先处理。
+    if (bridgeApi?.triggerShortcut) {
+      window.addEventListener("keydown", (event) => {
+        if (event.defaultPrevented || event.repeat || event.isComposing) {
+          return;
+        }
+        const accelerator = normalizeRecordedKey(event);
+        if (accelerator && Object.values(state.config?.shortcuts || {}).includes(accelerator)) {
+          event.preventDefault();
+          bridgeApi.triggerShortcut(accelerator).catch((error) => setToast(error.message, true));
+        }
+      });
+    }
     document.querySelectorAll(".nav-button").forEach((button) => {
       button.addEventListener("click", () => {
         if (button.dataset.module === "dashboard") {
@@ -3361,6 +3414,14 @@
         setToast("快捷键保存失败：" + error.message, true);
       }
     });
+    if (quota) {
+      bindShortcutInput(quota.shortcut);
+      quota.bind({
+        open() { setActiveModule("quota"); renderShell(); },
+        settings() { setActiveModule("settings"); setSettingsTab("shortcuts"); renderShell(); renderSettings(); quota.shortcut.focus(); },
+        saveShortcuts, setToast
+      });
+    }
     bindShortcutInput(refs.notchShortcutInput);
     bindShortcutInput(refs.quickMemoShortcutInput);
     bindShortcutInput(refs.openMainShortcutInput);
@@ -3395,6 +3456,18 @@
         refs.memoSearchInput.value = "";
         setActiveModule("memo");
         renderShell();
+        if (memoPaper) {
+          const target = getMemoNoteById(noteId);
+          if (!window.memoGroups.matches(target, state.memoGroupId)) selectMemoGroup("all");
+          setMemoSubTab(target.completed ? "done" : isMemoDelayed(target) ? "delayed" : "all");
+          state.memoCompletedFilter = "all";
+          if (target.completed) {
+            if (isMemoRecentlyCompleted(target)) state.memoRecentDoneExpanded = true;
+            else state.memoOlderDoneExpanded = true;
+          }
+          state.selectedMemoId = noteId;
+          renderMemo();
+        }
         openMemoDrawer(noteId);
       } catch (error) {
         console.error(error);
@@ -3407,14 +3480,23 @@
   }
 
   const groupManager = window.createGroupManager({ api, getGroups: () => state.memoGroups, refresh: async () => { await loadMemo(); renderMemo(); } });
+  function selectMemoGroup(id) {
+    state.memoGroupId = id;
+    window.localStorage.setItem("personalToolbox.memoGroupId", id);
+  }
   const memoGroupBar = window.memoGroups.createBar($("memoGroups"), {
     onSelect(id) {
-      state.memoGroupId = id;
-      window.localStorage.setItem("personalToolbox.memoGroupId", id);
+      selectMemoGroup(id);
       renderMemo();
     },
     onManage: () => groupManager.open()
   });
+  const memoPaper = window.createMemoPaper?.({
+    refs, state, api, getMemoNoteById, getMemoTitle, getMemoDetail, isMemoOverdue,
+    toDateTimeLocalValue, parseDateTimeLocalValue, formatTime, loadMemo, renderMemo,
+    toggleMemoNote, deleteMemoNote, setToast, groupManager, selectMemoGroup, confirmDialog
+  });
+
   async function saveGroupSeparator(value) {
     const field = $("quickMemoGroupSeparatorInput");
     const status = $("groupSeparatorStatus");

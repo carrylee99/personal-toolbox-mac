@@ -514,6 +514,20 @@
       setStatus("时间规则读取失败，请检查规则文档后重试", "error", false);
     }
   }
+  // 首帧在后台加载时，等窗口获得焦点再补一次输入焦点，不打断日期和分组操作。
+  if (window.__TAURI__) {
+    window.addEventListener("focus", () => {
+      if (document.activeElement === document.body) {
+        focusInput();
+      }
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !isSaving && event.target === document.body) {
+        event.preventDefault();
+        closeWindow();
+      }
+    });
+  }
   api.quickMemo.onFocus(focusInput);
   Promise.all([loadConfig(), loadContext(), loadRules(), loadGroups()]).finally(focusInput);
 })();

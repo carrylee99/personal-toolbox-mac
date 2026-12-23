@@ -1,0 +1,16 @@
+{
+  "name": "true-memory-build",
+  "private": true,
+  "scripts": {
+    "prepare-web": "node prepare.mjs",
+    "build": "npm run prepare-web && tauri build --bundles app",
+    "dist": "npm run build && bash package-mac.sh"
+  },
+  "dependencies": {
+    "@tauri-apps/cli": "^2.0.0",
+    "diff": "^9.0.0",
+    "esbuild": "^0.25.0",
+    "js-sha1": "^0.7.0",
+    "path-browserify": "^1.0.1"
+  }
+}

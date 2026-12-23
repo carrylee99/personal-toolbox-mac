@@ -1,0 +1,241 @@
+#quotaModule {
+  padding: 0;
+}
+#quotaNav .nav-icon {
+  display: block;
+  background: currentColor;
+  -webkit-mask: url("../tabler/gauge.svg") center/contain no-repeat;
+  mask: url("../tabler/gauge.svg") center/contain no-repeat;
+}
+.notch-calendar:has(.q-switch) {
+  padding: 7px 11px 7px 12px;
+}
+.q-switch {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 26px;
+  margin-bottom: 4px;
+}
+.q-switch button {
+  height: 24px;
+  padding: 2px 9px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.q-switch [aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.q-switch .q-refresh {
+  margin-left: auto;
+  padding: 3px 5px;
+}
+.q-refresh i {
+  display: block;
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  -webkit-mask: url("../tabler/refresh.svg") center/cover;
+  mask: url("../tabler/refresh.svg") center/cover;
+}
+.notch-calendar:has(.q-switch) .calendar-weekdays {
+  padding-top: 0;
+  line-height: 19px;
+}
+.notch-calendar:has(.q-switch) .calendar-day {
+  height: 22px;
+  min-height: 22px;
+  width: 22px;
+}
+.notch-calendar:has(.q-switch) .calendar-head {
+  min-height: 26px;
+}
+.notch-calendar:has(.q-switch) .calendar-footer {
+  padding-top: 1px;
+}
+.notch-calendar.quota-active > :not(.q-switch, #qRows) {
+  display: none;
+}
+#qRows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow: auto;
+}
+#qRows button {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 3px;
+  padding: 3px 2px;
+  min-height: 45px;
+  border-radius: 5px;
+}
+#qRows button + button {
+  border-top: 1px solid #212127;
+}
+#qRows span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+#qRows strong {
+  font-weight: 600;
+  margin-left: auto;
+  font-size: 12px;
+}
+#qRows b {
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#qRows small {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+  flex: 1;
+}
+#qRows meter {
+  width: 55px;
+  height: 6px;
+  background: #292a32;
+  border: none;
+  appearance: none;
+  border-radius: 4px;
+}
+#qRows meter::-webkit-meter-bar {
+  background: #292a32;
+  border: none;
+  height: 5px;
+  border-radius: 4px;
+}
+#qRows meter::-webkit-meter-optimum-value {
+  background: #a3a6ff;
+  border-radius: 4px;
+}
+#qRows .low meter::-webkit-meter-optimum-value {
+  background: var(--warn);
+}
+#qRows .low strong {
+  color: var(--warn);
+}
+#qRows .stale strong {
+  color: var(--muted);
+}
+#qRows .stale small {
+  color: var(--warn);
+}
+
+#qRows[hidden] {
+  display: none;
+}
+#qRows span small {
+  text-align: right;
+}
+#qRows span meter + small {
+  text-align: right;
+  margin-left: auto;
+}
+#qRows span:has(meter) {
+  justify-content: space-between;
+}
+/* 跨年时优先保留完整日期和时间，进度条按剩余宽度收缩。 */
+#qRows small:has(time) {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+#qRows span:has(time) meter {
+  min-width: 0;
+  flex: 0 1 55px;
+}
+
+#qRows.dense > button {
+  min-height: 36px;
+  padding-block: 2px;
+  gap: 1px;
+}
+#qRows .agy-notch {
+  flex: none;
+  border-block: 1px solid #212127;
+  font-variant-numeric: tabular-nums;
+}
+#qRows .agy-head {
+  flex-direction: row;
+  align-items: center;
+  min-height: 20px;
+  width: 100%;
+  gap: 5px;
+  padding: 2px;
+}
+#qRows .agy-head i {
+  margin-left: auto;
+  width: 12px;
+  height: 12px;
+  background: var(--muted);
+  -webkit-mask: url("../tabler/chevron-right.svg") center/cover;
+  mask: url("../tabler/chevron-right.svg") center/cover;
+}
+#qRows .agy-cols,
+#qRows .agy-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 48px 44px;
+  align-items: center;
+  gap: 1px;
+  width: 100%;
+  min-height: 21px;
+  padding: 1px 2px;
+  text-align: left;
+  border: 0;
+}
+#qRows .agy-cols {
+  min-height: 16px;
+}
+#qRows .agy-cols small:first-child,
+#qRows .agy-times small {
+  text-align: left;
+}
+#qRows .agy-row[aria-expanded="true"] {
+  background: var(--accent-soft);
+}
+#qRows .agy-row b,
+#qRows .slot-value {
+  font-size: 11.5px;
+}
+#qRows .slot-value {
+  display: block;
+  text-align: right;
+  font-weight: 600;
+}
+#qRows .slot-value.gold {
+  color: var(--warn);
+}
+#qRows .slot-value.v {
+  color: #a3b3ff;
+}
+#qRows .slot-value.green {
+  color: #80d9b6;
+}
+#qRows .slot-value.dim {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+#qRows .agy-times {
+  padding: 3px 2px;
+}
+#qRows .agy-times div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  line-height: 17px;
+}

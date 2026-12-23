@@ -14,6 +14,7 @@ const CACHE_FILE_NAME = "daily-poem-cache.json";
 class DailyPoemService {
   constructor(appOrOptions) {
     const options = appOrOptions || {};
+    this.fetchText = options.fetchText || fetchText;
     this.cachePath = options.cachePath || (options.getPath ? path.join(options.getPath("userData"), CACHE_FILE_NAME) : "");
     this.inflight = new Map();
   }
@@ -39,7 +40,7 @@ class DailyPoemService {
   }
 
   async fetchAndCacheDailyPoem(normalizedDateKey) {
-    const catalogHtml = await fetchText(CATALOG_URL);
+    const catalogHtml = await this.fetchText(CATALOG_URL);
     const works = parseCatalog(catalogHtml);
     if (!works.length) {
       throw new Error("未读取到诗词目录");
@@ -47,7 +48,7 @@ class DailyPoemService {
 
     const selected = works[hashText(normalizedDateKey) % works.length];
     const sourceUrl = new URL(selected.href, SOURCE_BASE_URL).toString();
-    const detailHtml = await fetchText(sourceUrl);
+    const detailHtml = await this.fetchText(sourceUrl);
     const detail = parsePoemDetail(detailHtml, selected.title);
 
     const poem = {
