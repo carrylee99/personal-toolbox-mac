@@ -10,6 +10,11 @@ window.createMemoPaper = function ({
   const root = refs.memoModule;
   const head = root.querySelector(".module-head");
   head.insertAdjacentHTML("beforeend", `
+    <div id="paperViews" role="group" aria-label="备忘视图">
+      <button type="button" data-view="list" title="列表视图">列表</button>
+      <button type="button" data-view="split" title="分栏视图">分栏</button>
+      <button type="button" data-view="cards" title="卡片视图">卡片</button>
+    </div>
     <button id="paperNew" class="paper-icon" aria-label="新建备忘" title="新建备忘"></button>
     <button id="paperFilter" hidden></button>`);
   head.querySelector(".module-actions").append($("memoGroups"));
@@ -18,8 +23,10 @@ window.createMemoPaper = function ({
   refs.memoForm.hidden = true;
   refs.memoInput.setAttribute("aria-label", "新建备忘标题");
   root.insertAdjacentHTML("beforeend", `
+    <div id="paperShade" hidden></div>
     <section id="paper" aria-label="备忘详情">
       <div class="module-head paper-tools">
+        <button id="paperClose" class="paper-icon" aria-label="关闭详情" title="关闭详情 (Esc)" hidden></button>
         <button id="paperStatus" aria-live="polite"></button>
         <button id="paperRestore" hidden>移回待办</button>
         <div id="paperShare"><span id="paperShareTip" role="tooltip" hidden>推送待办到飞书</span></div>
@@ -88,6 +95,59 @@ window.createMemoPaper = function ({
   const menu = $("paperMenu"), date = $("paperDate");
   const drafts = new Map();
   let current = "";
+  const viewKey = "personalToolbox.memoView";
+  const views = $("paperViews"), paper = $("paper"), shade = $("paperShade");
+  const tools = paper.querySelector(".paper-tools");
+  const closeButton = $("paperClose");
+
+  // 切换布局只移动工具按钮，保留搜索、列表、编辑器和进行中的保存。
+  function applyView(view) {
+    const split = view === "split";
+    root.dataset.view = view;
+    for (const button of views.children) {
+      button.setAttribute("aria-pressed", String(button.dataset.view === view));
+    }
+    paper.hidden = !split;
+    closeButton.hidden = split;
+    if (split) {
+      tools.prepend(views);
+      $("paperMore").before($("paperShare"));
+      menu.prepend($("paperRestoreAll"));
+      paper.removeAttribute("role");
+    } else {
+      $("paperNew").before($("paperRestoreAll"), $("paperShare"), views);
+      paper.setAttribute("role", "dialog");
+    }
+    sizeTitle();
+  }
+  const savedView = localStorage.getItem(viewKey);
+  applyView(["list", "cards"].includes(savedView) ? savedView : "split");
+  views.onclick = event => {
+    const button = event.target.closest("button");
+    if (!button || button.dataset.view === root.dataset.view) return;
+    closePanels();
+    hideShareTip();
+    applyView(button.dataset.view);
+    localStorage.setItem(viewKey, button.dataset.view);
+    button.focus({ preventScroll: true });
+    refs.memoList.querySelector(".is-selected")?.scrollIntoView({ block: "nearest" });
+  };
+  function setDrawer(open) {
+    if (root.dataset.view === "split") return;
+    paper.hidden = shade.hidden = !open;
+    head.inert = refs.memoListView.inert = open;
+    if (open) {
+      sizeTitle();
+      closeButton.focus({ preventScroll: true });
+    }
+  }
+  function closeDrawer() {
+    if (shade.hidden) return;
+    closePanels();
+    setDrawer(false);
+    (refs.memoList.querySelector(".is-selected") || $("paperNew")).focus({ preventScroll: true });
+  }
+  shade.onclick = closeButton.onclick = closeDrawer;
   const fonts = { compact: "紧凑", standard: "标准", comfort: "舒适", large: "大字" };
   document.querySelector('[data-settings-pane="appearance"]').insertAdjacentHTML("beforeend", `
     <section id="memoFontSettings" class="settings-card panel">
@@ -167,7 +227,16 @@ window.createMemoPaper = function ({
       time.classList.toggle("overdue", isMemoOverdue(note));
     } else time.textContent = "无截止时间";
     meta.append(time);
-    return meta;
+    const fragment = document.createDocumentFragment();
+    const text = getMemoDetail(note).trim();
+    if (text) {
+      const snippet = document.createElement("p");
+      snippet.className = "paper-snippet";
+      snippet.textContent = text.slice(0, 300);
+      fragment.append(snippet);
+    }
+    fragment.append(meta);
+    return fragment;
   }
 
   function show(panel, button, open) {
@@ -182,10 +251,13 @@ window.createMemoPaper = function ({
     if (!event.target.closest("#paperMenu,#paperMore,.paper-time")) closePanels();
   });
   root.addEventListener("keydown", event => {
-    if (event.key === "Escape" && (!menu.hidden || !date.hidden)) {
+    if (event.key !== "Escape" || event.isComposing) return;
+    if (!menu.hidden || !date.hidden) {
       const control = menu.hidden ? $("paperDueLabel") : $("paperMore");
       closePanels();
       control.focus();
+    } else if (!shade.hidden) {
+      closeDrawer();
     }
   });
   $("paperMore").onclick = () => {
@@ -496,6 +568,7 @@ window.createMemoPaper = function ({
     state.selectedMemoId = id;
     sync();
     refs.memoList.querySelector(".is-selected")?.scrollIntoView({ block: "nearest" });
+    if (current === id) setDrawer(true);
   }
   function sync() {
     const filter = $("paperFilter");
@@ -509,6 +582,8 @@ window.createMemoPaper = function ({
       // 先按原编号提交输入，再换右栏，防止来自刘海的打开事件把草稿写入下一条。
       if (current && $("paperEditor").contains(document.activeElement)) document.activeElement.blur();
       closePanels();
+      // 当前任务完成、移出筛选范围或被删除时，抽屉不能自动切到下一条。
+      if (!shade.hidden) setDrawer(false);
       current = id;
     }
     state.selectedMemoId = id;
