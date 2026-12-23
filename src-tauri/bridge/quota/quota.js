@@ -96,33 +96,69 @@
   const pretty = (v, n = 1) =>
     Number(v).toLocaleString("zh-CN", { maximumFractionDigits: n });
   // 服务端给出的是绝对时间。按系统时区显示，跨年时补齐年份。
-  function resetLabel(t, now = new Date()) {
+  function resetLabel(t, now = new Date(), period = "") {
     const d = new Date(t);
     const pad = (n) => String(n).padStart(2, "0");
+    const date = pad(d.getMonth() + 1) + "/" + pad(d.getDate());
+    const time = pad(d.getHours()) + ":" + pad(d.getMinutes());
+    const left = t - now.getTime();
+    if (period && left <= 0) return "待刷新";
+    if (period === "weekly")
+      return date + " 周" + "日一二三四五六"[d.getDay()] + " " + time + " 重置";
+    if (period === "5h") {
+      const tomorrow = new Date(now);
+      tomorrow.setDate(now.getDate() + 1);
+      const day =
+        d.toDateString() === now.toDateString()
+          ? "今天"
+          : d.toDateString() === tomorrow.toDateString()
+            ? "明天"
+            : date;
+      const minutes = Math.ceil(left / 60000);
+      const remaining =
+        minutes < 60
+          ? minutes + "m"
+          : Math.floor(minutes / 60) + "h" + pad(minutes % 60) + "m";
+      return day + " " + time + " 重置 · 剩余 " + remaining;
+    }
     const year =
       d.getFullYear() === now.getFullYear() ? "" : d.getFullYear() + "/";
-    const date = year + pad(d.getMonth() + 1) + "/" + pad(d.getDate());
-    const time = pad(d.getHours()) + ":" + pad(d.getMinutes());
-    return date + " " + time + (t <= now.getTime() ? " 待刷新" : " 重置");
+    return year + date + " " + time + (left <= 0 ? " 待刷新" : " 重置");
   }
-  function resetTime(t) {
-    if (!Number.isFinite(t) || !Number.isFinite(new Date(t).getTime()))
+  function resetTime(t, period = "") {
+    if (
+      !Number.isFinite(t) ||
+      t <= 0 ||
+      !Number.isFinite(new Date(t).getTime())
+    )
       return "";
     return (
       '<time data-reset="' +
       t +
+      '" data-period="' +
+      period +
       '" datetime="' +
       new Date(t).toISOString() +
       '">' +
-      resetLabel(t) +
+      resetLabel(t, new Date(), period) +
       "</time>"
     );
   }
   function updateResetTimes(scope) {
     const now = new Date();
     scope.querySelectorAll("[data-reset]").forEach((el) => {
-      const label = resetLabel(Number(el.dataset.reset), now);
-      if (el.textContent !== label) el.textContent = label;
+      const label = resetLabel(
+        Number(el.dataset.reset),
+        now,
+        el.dataset.period,
+      );
+      if (el.textContent === label) return;
+      el.textContent = label;
+      const row = el.closest(".q-compare");
+      if (row) {
+        row.title = row.dataset.summary + label + " · 查看详情";
+        row.setAttribute("aria-label", row.title);
+      }
     });
   }
   function format(m, short = false) {
@@ -347,31 +383,37 @@
       const slot = row[period],
         m = slot?.m;
       const value = readingText(slot);
-      const hint = cached(a) || (!m ? noReading(a, row, period) : "");
-      const sub = hint
-        ? "<small>" + hint + "</small>"
-        : meter(a, m) || "<small>剩余次数</small>";
+      const hint = !m ? noReading(a, row, period) : "";
+      const cache = cached(a);
+      const summary =
+        [a.name, row.name, periodName(period), value, cache, hint]
+          .filter(Boolean)
+          .join(" · ") + " · ";
+      const time = resetTime(m?.reset, period);
+      const label = time
+        ? resetLabel(m.reset, new Date(), period)
+        : "暂无重置时间";
       return button(
         "detail:" + a.id + ":" + i,
         '<span class="q-line">' +
           mark(a) +
           "<b>" +
           esc(compactName(row.name)) +
-          '</b><strong class="' +
+          "</b>" +
+          (cache ? '<span class="gold">缓存</span>' : "") +
+          '<strong class="' +
           slotTone(a, slot) +
           '">' +
           value +
           "</strong></span>" +
-          sub,
-        "q-compare" + (cached(a) ? " stale" : ""),
-        [
-          a.name,
-          row.name,
-          periodName(period),
-          value,
-          hint || resetTimeText(m?.reset),
-          "查看详情",
-        ].join(" · "),
+          meter(a, m) +
+          "<small>" +
+          (hint ? esc(hint) + " · " : "") +
+          (time || label) +
+          "</small>",
+        "q-compare" + (cache ? " stale" : ""),
+        summary + label + " · 查看详情",
+        'data-summary="' + esc(summary) + '"',
       );
     }
     function otherRow(a) {
@@ -553,6 +595,7 @@
         if (kind === "refresh") return await call("refresh");
         if (kind === "date" || kind === "quota") {
           mode(kind === "quota");
+          if (kind === "quota") updateResetTimes(rows);
           await api.setPanel(kind === "quota");
           return;
         }
@@ -591,7 +634,7 @@
       if (calendar.classList.contains("quota-active")) {
         updateResetTimes(rows);
       }
-    }, 30000);
+    }, 1000);
     return;
   }
   const host = document.createElement("section");

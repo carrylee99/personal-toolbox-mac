@@ -94,6 +94,9 @@ struct Account {
     threshold: f64,
     version: u64,
     updated: i64,
+    // 同一重置点只主动查询一次。失败保留读数，后续仍可按常规间隔或手动重试。
+    #[serde(skip)]
+    query_started: i64,
     error: String,
     reading: Reading,
     // 每种指标按半小时保留末次成功快照，不把采样之间的空白当成零。
@@ -168,6 +171,7 @@ pub struct Monitor {
     queue: VecDeque<String>,
     workers: usize,
     next: Instant,
+    scheduler: Option<thread::Thread>,
 }
 impl Monitor {
     fn open(home: &std::path::Path) -> Self {
@@ -196,6 +200,7 @@ impl Monitor {
             queue: VecDeque::new(),
             workers: 0,
             next: Instant::now(),
+            scheduler: None,
         }
     }
     fn commit(&mut self, data: Data) -> Result<(), String> {
@@ -204,6 +209,9 @@ impl Monitor {
         }
         storage::atomic(&self.path, &serde_json::to_vec(&data).map_err(err)?)?;
         self.data = data;
+        if let Some(scheduler) = &self.scheduler {
+            scheduler.unpark();
+        }
         Ok(())
     }
     fn snapshot(&self, main: bool) -> Value {
@@ -441,6 +449,19 @@ fn remove_key(key: &str) -> Result<(), String> {
 }
 
 impl Account {
+    // 一次查询会返回该账户的所有模型，取尚未查询过的最早重置点来调度。
+    fn next_reset(&self) -> Option<i64> {
+        if !self.enabled || !matches!(self.provider.as_str(), "codex" | "agy") {
+            return None;
+        }
+        self.reading
+            .metrics
+            .iter()
+            .filter_map(|m| m.reset)
+            .filter(|&t| t > self.query_started)
+            .min()
+    }
+
     fn record(&mut self, mut reading: Reading, settings: &Settings, at: i64) -> Vec<String> {
         let mut alerts = Vec::new();
         let muted = settings.muted(&chrono::Local::now().format("%H:%M").to_string());
@@ -511,34 +532,56 @@ fn changed(app: &AppHandle) {
         let _ = app.emit_to(w, "quota:changed", ());
     }
 }
+impl Monitor {
+    fn enqueue(&mut self, only: &str, scheduled: bool, at: i64) -> usize {
+        let interval = self.data.settings.interval;
+        if scheduled && interval == 0 {
+            return 0;
+        }
+        let reset_only = scheduled && Instant::now() < self.next;
+        if only.is_empty() && !reset_only {
+            self.next = Instant::now() + Duration::from_secs(interval * 60)
+        }
+        let mut added = 0;
+        for a in &self.data.accounts {
+            if a.enabled
+                && a.provider != "opencode"
+                && (only.is_empty() || only == a.id)
+                && (!reset_only || a.next_reset().is_some_and(|t| t <= at))
+                && self.active.insert(a.id.clone())
+            {
+                self.queue.push_back(a.id.clone());
+                added += 1;
+            }
+        }
+        added
+    }
+
+    fn sleep_until_refresh(&self, at: i64) -> Duration {
+        // 保留原有的休眠唤醒检查频率。新读数写入时提前唤醒，重新计算最近的重置点。
+        let limit = Duration::from_secs(15);
+        if self.data.settings.interval == 0 {
+            return limit;
+        }
+        self.data
+            .accounts
+            .iter()
+            .filter(|a| !self.active.contains(&a.id))
+            .filter_map(Account::next_reset)
+            .map(|t| Duration::from_millis((t - at).max(0) as u64))
+            .fold(
+                limit.min(self.next.saturating_duration_since(Instant::now())),
+                Duration::min,
+            )
+    }
+}
 fn refresh(app: &AppHandle, only: &str, scheduled: bool) -> Result<(), String> {
     let state = app.state::<Mutex<Monitor>>();
     let workers = {
         let mut m = state.lock().map_err(err)?;
-        let interval = m.data.settings.interval;
-        if scheduled && (interval == 0 || Instant::now() < m.next) {
+        if m.enqueue(only, scheduled, now()) == 0 {
             return Ok(());
         }
-        if only.is_empty() {
-            m.next = Instant::now() + Duration::from_secs(interval * 60)
-        }
-        let jobs: Vec<_> = m
-            .data
-            .accounts
-            .iter()
-            .filter(|a| {
-                a.enabled
-                    && a.provider != "opencode"
-                    && (only.is_empty() || only == a.id)
-                    && !m.active.contains(&a.id)
-            })
-            .map(|a| a.id.clone())
-            .collect();
-        if jobs.is_empty() {
-            return Ok(());
-        }
-        m.active.extend(jobs.iter().cloned());
-        m.queue.extend(jobs);
         let count = (2 - m.workers).min(m.queue.len());
         m.workers += count;
         count
@@ -560,12 +603,14 @@ fn run_queue(handle: AppHandle) {
                 m.workers -= 1;
                 return;
             };
-            let Some(a) = m.data.accounts.iter().find(|a| a.enabled && a.id == id) else {
+            let Some(a) = m.data.accounts.iter_mut().find(|a| a.enabled && a.id == id) else {
                 m.active.remove(&id);
                 drop(m);
                 changed(&handle);
                 continue;
             };
+            // 在真正发出请求时记录，避免在途请求跨过重置点时漏刷。
+            a.query_started = now();
             Account {
                 id,
                 version: a.version,
@@ -611,9 +656,18 @@ fn run_queue(handle: AppHandle) {
 pub fn start(app: &AppHandle, home: &std::path::Path) {
     app.manage(Mutex::new(Monitor::open(home)));
     let handle = app.clone();
-    thread::spawn(move || loop {
-        let _ = refresh(&handle, "", true);
-        thread::sleep(Duration::from_secs(15));
+    thread::spawn(move || {
+        let state = handle.state::<Mutex<Monitor>>();
+        if let Ok(mut m) = state.lock() {
+            m.scheduler = Some(thread::current());
+        }
+        loop {
+            let _ = refresh(&handle, "", true);
+            let Ok(m) = state.lock() else { break };
+            let delay = m.sleep_until_refresh(now());
+            drop(m);
+            thread::park_timeout(delay);
+        }
     });
 }
 pub fn dispatch(app: &AppHandle, op: &str, v: &Value, main: bool) -> Reply {

@@ -144,15 +144,29 @@
   padding: 2px 1px;
   width: 100%;
 }
-/* 提示和进度条占同样的高度，切换周期时图标与数值不跳动。 */
-#qRows .q-compare small {
-  line-height: 15px;
+/* 三行模型与底部的平台入口共用现有高度，时间行用满整列。 */
+#qRows .q-compare {
+  flex-basis: 50px;
+  gap: 3px;
+  font-size: 11px;
 }
-#qRows .q-compare meter {
-  margin: 5px 0;
+#qRows .q-compare small {
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+  color: var(--muted);
+}
+#qRows .q-compare .q-line + small {
+  margin-top: 8px;
 }
 #qRows .q-compare .q-line {
   height: 18px;
+}
+#qRows .q-compare.stale .q-line {
+  gap: 3px;
+}
+#qRows .q-compare.stale b {
+  font-size: 12px;
 }
 #qRows .q-other {
   flex: 0 0 45px;
@@ -183,7 +197,6 @@
   font-size: 12px;
   color: var(--muted);
 }
-#qRows .q-compare small,
 #qRows .q-other small {
   margin-left: 23px;
   overflow: hidden;
@@ -201,7 +214,7 @@
   color: var(--muted);
 }
 #qRows .gold,
-#qRows .stale small,
+#qRows .q-other.stale small,
 #qRows .low strong {
   color: var(--warn);
 }
