@@ -289,71 +289,213 @@
     calendar.insertAdjacentHTML("beforeend", '<div id="qRows"></div>');
     const rows = document.querySelector("#qRows"),
       switcher = calendar.querySelector(".q-switch");
-    // 在原尺寸内显示所有组的两项额度。点击组名可切换重置时间详情。
-    function notchGroups(a, groups, count) {
-      const key = "notch.agy.group." + a.id;
-      const saved = localStorage.getItem(key);
-      const selected =
-        groups.find((g) => g.name === saved) ||
-        (saved !== "" && count <= 3
-          ? groups.find(modelUsable) || groups[0]
-          : null);
-      const status = stale(a)
-        ? "缓存 " + clock(a.updated)
-        : a.busy
-          ? "刷新中…"
-          : "";
-      const header = button(
-        "open:" + a.id,
-        '<img alt="" width="15" height="15" src="./quota/agy.svg"><b>Antigravity</b>' +
-          (status ? "<small>" + esc(status) + "</small>" : "<i></i>"),
-        "agy-head",
-        a.name + " · " + (a.error || "查看额度详情"),
+    const periodKey = "notch.quota.period";
+    let period = localStorage.getItem(periodKey) === "weekly" ? "weekly" : "5h";
+    let detailId = "",
+      selectedModel = "",
+      showOther = false;
+    const compactName = (name) => name.replace("Claude / GPT", "Claude/GPT");
+    const mark = (a) =>
+      '<img alt="" width="17" height="17" src="./quota/' +
+      a.provider +
+      '.svg">';
+    const back = (text) =>
+      button("back", "<i></i>" + text, "q-back", "返回额度列表");
+    const cached = (a) =>
+      stale(a) && a.updated ? "缓存 " + clock(a.updated) : "";
+
+    // Codex 主窗口不一定是 5 小时。按官方时长匹配，同一行的两个周期必须属于同一额度池。
+    function codexRow(a) {
+      const entries = metrics(a);
+      const pool = entries[0]?.id.replace(/:(primary|secondary):\d+$/, "");
+      const row = { name: providers.codex };
+      for (const m of entries) {
+        const match = /^(.*):(primary|secondary):(\d+)$/.exec(m.id);
+        if (!match || match[1] !== pool) continue;
+        const key = { 300: "5h", 10080: "weekly" }[match[3]];
+        if (key && !row[key]) row[key] = { period: key, m };
+      }
+      return row;
+    }
+    function modelRows(a) {
+      if (a.provider === "codex") return [codexRow(a)];
+      const groups = modelGroups(a);
+      // 两个周期都沿用固定组序，耗尽或暂不可用也不移位。
+      const rank = (name) =>
+        name === "Claude / GPT" ? 0 : name === "Gemini" ? 1 : 2;
+      if (a.provider === "agy" && !groups.length)
+        groups.push({ name: providers.agy });
+      return groups.sort((a, b) => rank(a.name) - rank(b.name));
+    }
+    function noReading(a, row, k) {
+      if (!metrics(a).length && !a.reading?.slots?.length) {
+        if (a.busy) return "查询中…";
+        return a.error ? "查询失败" : "暂无数据";
+      }
+      if (row[k]?.disabled) return slotStatus(row, row[k], "此周期已暂停");
+      if (a.provider === "codex" && metrics(a).length === 1) {
+        if (row.weekly) return "仅提供周额度";
+        if (row["5h"]) return "仅提供 5 小时额度";
+      }
+      return "未提供此周期";
+    }
+    const readingText = (slot) =>
+      slot?.m ? format(slot.m, true) : slot?.disabled ? "不可用" : "未提供";
+    function compareRow(a, row, i) {
+      const slot = row[period],
+        m = slot?.m;
+      const value = readingText(slot);
+      const hint = cached(a) || (!m ? noReading(a, row, period) : "");
+      const sub = hint
+        ? "<small>" + hint + "</small>"
+        : meter(a, m) || "<small>剩余次数</small>";
+      return button(
+        "detail:" + a.id + ":" + i,
+        '<span class="q-line">' +
+          mark(a) +
+          "<b>" +
+          esc(compactName(row.name)) +
+          '</b><strong class="' +
+          slotTone(a, slot) +
+          '">' +
+          value +
+          "</strong></span>" +
+          sub,
+        "q-compare" + (cached(a) ? " stale" : ""),
+        [
+          a.name,
+          row.name,
+          periodName(period),
+          value,
+          hint || resetTimeText(m?.reset),
+          "查看详情",
+        ].join(" · "),
       );
-      const cells = groups
-        .map((row, i) => {
-          const label = row.name.replace("Claude / GPT", "Claude/GPT");
-          const summary = periodsAgy
-            .map(
-              (k) =>
-                periodName(k) +
-                " " +
-                (row[k]?.m ? format(row[k].m, true) : slotStatus(row, row[k])),
+    }
+    function otherRow(a) {
+      const text =
+        cached(a) ||
+        (a.busy
+          ? "刷新中…"
+          : unavailable(a)
+            ? "第三方月额度"
+            : a.error
+              ? "查询失败"
+              : primary(a)?.label);
+      return button(
+        "open:" + a.id,
+        '<span class="q-line">' +
+          mark(a) +
+          "<b>" +
+          providers[a.provider] +
+          "</b><strong>" +
+          shortVal(a) +
+          "</strong></span>" +
+          (text ? "<small>" + esc(text) + "</small>" : ""),
+        "q-other" + (stale(a) ? " stale" : risk(a) ? " low" : ""),
+        a.name + " · " + (a.error || text || "查看账户"),
+      );
+    }
+    function details(a, groups) {
+      const row = groups.find((r) => r.name === selectedModel) || groups[0];
+      selectedModel = row.name;
+      const tabs =
+        groups.length > 1
+          ? group(
+              groups.map((r, i) => [i, esc(compactName(r.name))]),
+              groups.indexOf(row),
+              "switchModel",
             )
-            .join("，");
-          return button(
-            "model:" + a.id + ":" + i,
-            "<b>" +
-              esc(label) +
-              "</b>" +
-              periodsAgy.map((k) => slotValue(a, row, row[k])).join(""),
-            "agy-row",
-            row.name + " · " + summary,
-            'aria-expanded="' + (row === selected) + '"',
+          : "";
+      const values = periodsAgy
+        .map((k) => {
+          const slot = row[k],
+            m = slot?.m;
+          const value = readingText(slot);
+          return (
+            '<div class="q-detail"><span class="q-line">' +
+            (k === "5h" ? "5 小时" : "周额度") +
+            '<strong class="' +
+            slotTone(a, slot) +
+            '">' +
+            value +
+            "</strong></span>" +
+            meter(a, m) +
+            "<small>" +
+            (m ? slotTime(row, slot) : noReading(a, row, k)) +
+            "</small></div>"
           );
         })
         .join("");
-      const times = selected
-        ? '<div class="agy-times">' +
-          periodsAgy
-            .map(
-              (k) =>
-                "<div><small>" +
-                (k === "5h" ? "5 小时" : "周额度") +
-                "</small>" +
-                slotTime(selected, selected[k]) +
-                "</div>",
-            )
-            .join("") +
-          "</div>"
-        : "";
       return (
-        '<section class="agy-notch">' +
-        header +
-        '<div class="agy-cols"><small>模型组</small><small>5 小时</small><small>周额度</small></div>' +
-        cells +
-        times +
-        "</section>"
+        '<div class="q-head">' +
+        back(providers[a.provider]) +
+        button("open:" + a.id, "主窗口", "q-open", "在主窗口查看 " + a.name) +
+        "</div>" +
+        (tabs || (a.provider === "agy" ? "<b>" + esc(row.name) + "</b>" : "")) +
+        (cached(a)
+          ? '<small class="gold">更新异常 · ' + cached(a) + "</small>"
+          : "") +
+        values
+      );
+    }
+    function overview(list) {
+      if (!list.length) {
+        detailId = "";
+        showOther = false;
+        return button("open", "管理展示账户", "q-empty");
+      }
+      const compare = [],
+        other = [];
+
+      for (const a of list) {
+        const groups = modelRows(a);
+        if (!groups.length) {
+          other.push(a);
+          continue;
+        }
+        if (a.id === detailId) return details(a, groups);
+        groups.forEach((row, i) => compare.push(compareRow(a, row, i)));
+      }
+      detailId = "";
+      if (!compare.length || other.length < 2) showOther = false;
+      if (!compare.length || showOther)
+        return (
+          (showOther ? back("其他平台") : "") + other.map(otherRow).join("")
+        );
+      let footer = "";
+      if (other.length === 1) {
+        const a = other[0];
+        footer = button(
+          "open:" + a.id,
+          mark(a) +
+            "<b>" +
+            providers[a.provider] +
+            "</b><small>" +
+            (cached(a) || shortVal(a)) +
+            "</small>",
+          "q-line q-foot",
+          a.name + " · " + (a.error || "查看账户"),
+        );
+      } else if (other.length)
+        footer = button(
+          "more",
+          "其他 " + other.length + " 个平台 <i></i>",
+          "q-foot",
+        );
+      return (
+        group(
+          [
+            ["5h", "5 小时"],
+            ["weekly", "周额度"],
+          ],
+          period,
+          "window",
+        ) +
+        '<div class="q-list">' +
+        compare.join("") +
+        "</div>" +
+        footer
       );
     }
     function mode(visible) {
@@ -376,72 +518,60 @@
         })
         .filter(Boolean);
       switcher.lastElementChild.disabled = data.busy || !list.length;
-      rows.classList.toggle("dense", list.length >= 4);
+      switcher.lastElementChild.setAttribute("aria-busy", String(!!data.busy));
+      const active = rows.contains(document.activeElement)
+        ? document.activeElement.dataset.action
+        : null;
+      const scroll = rows.querySelector(".q-list")?.scrollTop || 0;
       rows.innerHTML = data.error
-        ? button("open", "缓存不可用，查看详情")
-        : list
-            .map((a) => {
-              const groups = modelGroups(a);
-              if (groups.length) return notchGroups(a, groups, list.length);
-              const m = primary(a);
-              let desc = a.busy
-                ? "刷新中…"
-                : stale(a)
-                  ? a.updated
-                    ? "异常 · 缓存 " + clock(a.updated)
-                    : "查询失败"
-                  : unavailable(a)
-                    ? "第三方月额度"
-                    : m?.reset
-                      ? resetTime(m.reset)
-                      : esc(m?.label || "无数据");
-              return button(
-                "open:" + a.id,
-                '<span><img alt="" width="17" height="17" src="./quota/' +
-                  a.provider +
-                  '.svg"><b>' +
-                  providers[a.provider] +
-                  "</b><strong>" +
-                  shortVal(a) +
-                  "</strong></span><span>" +
-                  meter(a, m) +
-                  "<small>" +
-                  desc +
-                  "</small></span>",
-                stale(a) ? "stale" : risk(a) ? "low" : "",
-                a.name + " · " + (a.error || m?.label || "查看账户"),
-              );
-            })
-            .join("") || button("open", "管理展示账户");
+        ? button("open", "缓存不可用，查看详情", "q-empty")
+        : overview(list);
+      const body = rows.querySelector(".q-list");
+      if (body) body.scrollTop = scroll;
+      const tabs = rows.querySelector(".group");
+      if (tabs && tabs.scrollWidth > tabs.clientWidth)
+        tabs
+          .querySelector(".on")
+          ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      if (active) {
+        const next = Array.from(rows.querySelectorAll("button")).find(
+          (b) => b.dataset.action === active,
+        );
+        (
+          next ||
+          rows.querySelector(".q-back,.on") ||
+          rows.querySelector("button")
+        )?.focus({ preventScroll: true });
+      }
     };
     calendar.addEventListener("click", async (e) => {
-      let act = e.target.closest("[data-action]")?.dataset.action;
+      const act = e.target.closest("[data-action]")?.dataset.action;
       if (!act) return;
       const [kind, id, index] = act.split(":");
       try {
-        if (kind === "open") await call("open", id || null);
-        else if (kind === "refresh") await call("refresh");
-        else if (kind === "model") {
-          const a = byId(id);
-          if (!a) return;
-          const row = modelGroups(a)[+index];
-          if (!row) return;
-          const btn = e.target.closest("button");
-          const name =
-            btn.getAttribute("aria-expanded") === "true" ? "" : row.name;
-          localStorage.setItem("notch.agy.group." + id, name);
-          render();
-          const next = Array.from(rows.querySelectorAll(".agy-row")).find(
-            (b) => b.dataset.action === act,
-          );
-          next?.focus({ preventScroll: true });
-          next?.closest(".agy-notch").scrollIntoView({ block: "nearest" });
-        } else {
+        if (kind === "open") return await call("open", id || null);
+        if (kind === "refresh") return await call("refresh");
+        if (kind === "date" || kind === "quota") {
           mode(kind === "quota");
           await api.setPanel(kind === "quota");
+          return;
         }
+        if (kind === "window") {
+          period = id;
+          localStorage.setItem(periodKey, id);
+        } else if (kind === "more") showOther = true;
+        else if (kind === "back") {
+          detailId = "";
+          showOther = false;
+        } else if (kind === "detail" || kind === "switchModel") {
+          const a = byId(kind === "detail" ? id : detailId);
+          if (!a) return;
+          detailId = a.id;
+          selectedModel = modelRows(a)[+(index ?? id)]?.name || "";
+        } else return;
+        render();
       } catch {
-        rows.innerHTML = button("open", "操作失败，查看详情");
+        rows.innerHTML = button("open", "操作失败，查看详情", "q-empty");
       }
     });
     mode(false);
@@ -450,6 +580,9 @@
         mode(!!s.quota);
         render();
         load();
+      } else {
+        detailId = "";
+        showOther = false;
       }
     });
     api.on("changed", load);
