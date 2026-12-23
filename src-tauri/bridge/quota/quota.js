@@ -319,13 +319,15 @@
     }
     function modelRows(a) {
       if (a.provider === "codex") return [codexRow(a)];
+      if (a.provider !== "agy") return [];
       const groups = modelGroups(a);
-      // 两个周期都沿用固定组序，耗尽或暂不可用也不移位。
-      const rank = (name) =>
-        name === "Claude / GPT" ? 0 : name === "Gemini" ? 1 : 2;
-      if (a.provider === "agy" && !groups.length)
-        groups.push({ name: providers.agy });
-      return groups.sort((a, b) => rank(a.name) - rank(b.name));
+      if (!groups.length) return [{ name: providers.agy }];
+      // 仅处理刘海的列表和详情。共享组排在其他模型之后，不影响主窗口、采样与提醒。
+      const isClaude = (row) =>
+        /^Claude(?:\s*\/\s*GPT| Code)?$/i.test(row.name);
+      return groups
+        .filter((row) => !data.settings.hideNotchClaude || !isClaude(row))
+        .sort((a, b) => Number(isClaude(a)) - Number(isClaude(b)));
     }
     function noReading(a, row, k) {
       if (!metrics(a).length && !a.reading?.slots?.length) {
@@ -440,18 +442,14 @@
       );
     }
     function overview(list) {
-      if (!list.length) {
-        detailId = "";
-        showOther = false;
-        return button("open", "管理展示账户", "q-empty");
-      }
       const compare = [],
         other = [];
 
       for (const a of list) {
         const groups = modelRows(a);
         if (!groups.length) {
-          other.push(a);
+          // 只有共享组且被隐藏时，不能再通过其他平台摘要泄露该组的读数。
+          if (a.provider !== "agy") other.push(a);
           continue;
         }
         if (a.id === detailId) return details(a, groups);
@@ -459,6 +457,8 @@
       }
       detailId = "";
       if (!compare.length || other.length < 2) showOther = false;
+      if (!compare.length && !other.length)
+        return button("open", "管理展示账户", "q-empty");
       if (!compare.length || showOther)
         return (
           (showOther ? back("其他平台") : "") + other.map(otherRow).join("")
@@ -1729,9 +1729,9 @@
               (a) => a.enabled && a.provider === p,
             );
             return (
-              '<div class="line listline" data-platform="' +
+              '<div data-platform="' +
               p +
-              '"><label class="line grow">' +
+              '"><div class="line listline"><label class="line grow">' +
               check("visible-" + p, !s.hidden.includes(p)) +
               logo(p, "tiny") +
               providers[p] +
@@ -1749,6 +1749,12 @@
               "</select>" +
               ib("raise", "chevron-up", "上移") +
               ib("lower", "chevron-down", "下移") +
+              "</div>" +
+              (p === "agy"
+                ? '<label class="line notch-model">' +
+                  check("notchClaude", !s.hideNotchClaude) +
+                  "显示 Claude / GPT 共享额度</label>"
+                : "") +
               "</div>"
             );
           })
@@ -1875,6 +1881,7 @@
           end: value("end"),
           order,
           hidden: order.filter((p) => !checked("visible-" + p)),
+          hideNotchClaude: !checked("notchClaude"),
           picks: Object.fromEntries(order.map((p) => [p, value("pick-" + p)])),
         });
         modal.close();

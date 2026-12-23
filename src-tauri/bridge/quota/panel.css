@@ -820,6 +820,19 @@ dialog {
 .listline select {
   max-width: 140px;
 }
+[data-platform="agy"] .listline {
+  border-bottom: 0;
+  padding-bottom: 4px;
+}
+.notch-model {
+  padding: 4px 0 11px 27px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  cursor: pointer;
+}
+[data-platform]:has(#visible-agy:not(:checked)) .notch-model {
+  display: none;
+}
 .full {
   width: 100%;
 }
