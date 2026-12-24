@@ -14,31 +14,51 @@ fn client() -> Result<reqwest::blocking::Client, String> {
         .map_err(err)
 }
 
+// 只放行毛泽东诗词目录和各站实际使用的数字详情路径，页面提供的链接不能扩展访问范围。
+fn poem_url(url: &str) -> bool {
+    let numbered = |prefix: &str, suffix: &str| {
+        url.strip_prefix(prefix)
+            .and_then(|s| s.strip_suffix(suffix))
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+    };
+    matches!(
+        url,
+        "https://yunshuwu.cn/chaps/861.html"
+            | "https://www.gushici.net/t/7/7632/index.html"
+            | "https://www.shicile.com/author/maozedong/p-1"
+            | "https://www.gushiju.net/shici/z-%E6%AF%9B%E6%B3%BD%E4%B8%9C"
+    ) || url
+        .strip_prefix("https://www.gushici.net/t/7/7632/index_")
+        .and_then(|s| s.strip_suffix(".html"))
+        .is_some_and(|page| matches!(page.as_bytes(), [b'2'..=b'9'] | b"10"))
+        || numbered("https://yunshuwu.cn/chap/", ".html")
+        || numbered("https://www.shicile.com/detail/", "")
+        || numbered("https://www.gushiju.net/shici/", "")
+}
+
 pub fn fetch(url: &str) -> Reply {
-    let valid = url == "https://yunshuwu.cn/chaps/861.html"
-        || url
-            .strip_prefix("https://yunshuwu.cn/chap/")
-            .and_then(|s| s.strip_suffix(".html"))
-            .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()));
-    if !valid {
+    if !poem_url(url) {
         return Err("无效的诗词地址".into());
     }
     let mut bytes = Vec::new();
-    client()?
+    let response = client()?
         .get(url)
+        // 逐站尝试，单次读取不沿用飞书的 12 秒超时。
+        .timeout(Duration::from_secs(4))
         .header("User-Agent", "Mozilla/5.0 PersonalToolbox/0.1")
         .header("Accept", "text/html;charset=utf-8")
         .send()
-        .and_then(|v| v.error_for_status())
         .map_err(|e| {
             if e.is_timeout() {
                 "诗词源连接超时".to_owned()
-            } else if let Some(status) = e.status() {
-                format!("诗词源返回 {status}")
             } else {
                 "诗词源暂不可用".to_owned()
             }
-        })?
+        })?;
+    if !response.status().is_success() {
+        return Err(format!("诗词源返回 {}", response.status()));
+    }
+    response
         .take(2_097_153)
         .read_to_end(&mut bytes)
         .map_err(err)?;
