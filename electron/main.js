@@ -744,7 +744,7 @@ function registerIpcHandlers() {
     const config = await configStore.getConfig();
     return sendTestMessage(getFeishuSettings(config));
   });
-  ipcMain.handle("poem:getDaily", (_event, dateKey) => dailyPoemService.getDailyPoem(dateKey));
+  ipcMain.handle("poem:getDaily", (_event, dateKey, previousTitle) => dailyPoemService.getDailyPoem(dateKey, previousTitle));
   ipcMain.handle("textDiff:compare", (_event, payload) => compareTextDiff(payload));
   function requireQuickMemo(event) {
     if (!quickMemoWindow || event.sender !== quickMemoWindow.webContents) throw new Error("仅极速备忘可维护时间规则");

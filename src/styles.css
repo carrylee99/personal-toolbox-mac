@@ -710,8 +710,28 @@ button.dashboard-tile:focus {
 
 .poem-head {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 5px;
   min-width: 0;
+}
+
+#nextPoemButton {
+  grid-area: 1 / 2 / 3 / 3;
+  align-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+#nextPoemButton .nav-icon {
+  width: 14px;
+  height: 14px;
+}
+
+#nextPoemButton:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .poem-head strong {
