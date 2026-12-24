@@ -2922,7 +2922,7 @@
     refs.autoDelayDays.value = rule.days;
     refs.autoDelayDays.disabled = !rule.enabled;
     refs.autoDelayHint.textContent = rule.enabled
-      ? "按最后更新时间计算，与截止时间无关。修改后自动保存。"
+      ? "截止时间未到的任务保留在待办中。到期后仍按最后更新时间计算。"
       : "已关闭，所有未完成任务都会显示在待办中。重新开启后按原更新时间计算。";
   }
 

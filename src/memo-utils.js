@@ -17,7 +17,8 @@
   }
 
   function isDelayed(note, now = Date.now(), rule) {
-    if (rule?.enabled === false) return false;
+    // 未到截止时间的待办一直保留。到期后仍按上次更新时间判断，不从截止时刻重新计时。
+    if (rule?.enabled === false || note?.dueAt > now) return false;
     const updatedAt = updatedTime(note);
     return Boolean(note && !note.completed && updatedAt > 0 && now - updatedAt >= autoDelay(rule).days * dayMs);
   }
