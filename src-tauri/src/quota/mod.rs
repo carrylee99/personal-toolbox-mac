@@ -163,6 +163,8 @@ struct Data {
     settings: Settings,
 }
 pub struct Monitor {
+    enabled: bool,
+    generation: u64,
     path: PathBuf,
     data: Data,
     error: String,
@@ -192,6 +194,8 @@ impl Monitor {
                 Data::default()
             });
         Self {
+            enabled: true,
+            generation: 0,
             path,
             data,
             error,
@@ -518,7 +522,12 @@ impl Account {
     }
 }
 fn notify(app: &AppHandle, notices: Vec<String>) {
-    if !notices.is_empty() {
+    if !notices.is_empty()
+        && app
+            .state::<Mutex<Monitor>>()
+            .lock()
+            .is_ok_and(|m| m.enabled)
+    {
         let _ = app
             .notification()
             .builder()
@@ -533,7 +542,26 @@ fn changed(app: &AppHandle) {
     }
 }
 impl Monitor {
+    fn switch(&mut self, enabled: bool) {
+        if self.enabled == enabled {
+            return;
+        }
+        self.enabled = enabled;
+        self.generation += 1;
+        self.connecting = None;
+        // 排队的任务直接取消，正在执行的查询按代数丢弃回包，不更新历史和提醒。
+        for id in self.queue.drain(..) {
+            self.active.remove(&id);
+        }
+        self.next = Instant::now();
+        if let Some(thread) = &self.scheduler {
+            thread.unpark();
+        }
+    }
     fn enqueue(&mut self, only: &str, scheduled: bool, at: i64) -> usize {
+        if !self.enabled {
+            return 0;
+        }
         let interval = self.data.settings.interval;
         if scheduled && interval == 0 {
             return 0;
@@ -597,7 +625,7 @@ fn refresh(app: &AppHandle, only: &str, scheduled: bool) -> Result<(), String> {
 fn run_queue(handle: AppHandle) {
     let state = handle.state::<Mutex<Monitor>>();
     loop {
-        let job = {
+        let (job, generation) = {
             let Ok(mut m) = state.lock() else { return };
             let Some(id) = m.queue.pop_front() else {
                 m.workers -= 1;
@@ -611,19 +639,33 @@ fn run_queue(handle: AppHandle) {
             };
             // 在真正发出请求时记录，避免在途请求跨过重置点时漏刷。
             a.query_started = now();
-            Account {
-                id,
-                version: a.version,
-                provider: a.provider.clone(),
-                source: a.source.clone(),
-                login: a.login.clone(),
-                key: a.key.clone(),
-                ..Default::default()
-            }
+            (
+                Account {
+                    id,
+                    version: a.version,
+                    provider: a.provider.clone(),
+                    source: a.source.clone(),
+                    login: a.login.clone(),
+                    key: a.key.clone(),
+                    ..Default::default()
+                },
+                m.generation,
+            )
         };
         let response = providers::read(&job);
         let Ok(mut m) = state.lock() else { break };
         m.active.remove(&job.id);
+        if generation != m.generation {
+            let enabled = m.enabled;
+            let retry = enabled && m.data.settings.interval != 0;
+            drop(m);
+            if retry {
+                let _ = refresh(&handle, &job.id, false);
+            } else if enabled {
+                changed(&handle);
+            }
+            continue;
+        }
         let mut data = m.data.clone();
         // 查询期间移除、重设或停用账户，丢弃过期回包。
         let Some(a) = data
@@ -653,8 +695,17 @@ fn run_queue(handle: AppHandle) {
         changed(&handle);
     }
 }
-pub fn start(app: &AppHandle, home: &std::path::Path) {
-    app.manage(Mutex::new(Monitor::open(home)));
+pub fn set_enabled(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    app.state::<Mutex<Monitor>>()
+        .lock()
+        .map_err(err)?
+        .switch(enabled);
+    Ok(())
+}
+pub fn start(app: &AppHandle, home: &std::path::Path, enabled: bool) {
+    let mut monitor = Monitor::open(home);
+    monitor.enabled = enabled;
+    app.manage(Mutex::new(monitor));
     let handle = app.clone();
     thread::spawn(move || {
         let state = handle.state::<Mutex<Monitor>>();
@@ -664,6 +715,11 @@ pub fn start(app: &AppHandle, home: &std::path::Path) {
         loop {
             let _ = refresh(&handle, "", true);
             let Ok(m) = state.lock() else { break };
+            if !m.enabled {
+                drop(m);
+                thread::park();
+                continue;
+            }
             let delay = m.sleep_until_refresh(now());
             drop(m);
             thread::park_timeout(delay);
@@ -671,17 +727,22 @@ pub fn start(app: &AppHandle, home: &std::path::Path) {
     });
 }
 pub fn dispatch(app: &AppHandle, op: &str, v: &Value, main: bool) -> Reply {
+    let state = app.state::<Mutex<Monitor>>();
+    let mut m = state.lock().map_err(err)?;
+    if !m.enabled {
+        return Err("AI 额度管理已关闭".into());
+    }
     if op == "quota:open" {
+        drop(m);
         windows::close(app)?;
         windows::open_quota(app, v.clone())?;
         return Ok(Value::Null);
     }
     if op == "quota:refresh" {
+        drop(m);
         refresh(app, if main { string(&v["id"]) } else { "" }, false)?;
         return Ok(Value::Null);
     }
-    let state = app.state::<Mutex<Monitor>>();
-    let mut m = state.lock().map_err(err)?;
     if op == "quota:list" {
         return Ok(m.snapshot(main));
     }

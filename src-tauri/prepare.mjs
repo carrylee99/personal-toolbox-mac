@@ -40,9 +40,10 @@ for (const file of await readdir("../src")) {
   if (file === "index.html") {
     // 常驻编辑器只在独立新版加载，Electron 仍使用原来的抽屉。
     await cp("bridge/tabler", "web/tabler", { recursive: true });
+    await copyFile("bridge/modules.css", "web/modules.css");
     await copyFile("bridge/memo-paper.css", "web/memo-paper.css");
     await copyFile("bridge/memo-paper.js", "web/memo-paper.js");
-    source = source.replace("</head>", '<link rel="stylesheet" href="./memo-paper.css" /></head>')
+    source = source.replace("</head>", '<link rel="stylesheet" href="./memo-paper.css" /><link rel="stylesheet" href="./modules.css" /></head>')
       .replace('<script src="./renderer.js">', '<script src="./memo-paper.js"></script><script src="./renderer.js">');
   }
   if (file === "index.html" || file === "notch.html") {

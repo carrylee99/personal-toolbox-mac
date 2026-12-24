@@ -1,5 +1,6 @@
 // 复用桌面端公开的 API 契约，避免维护第二份方法名和参数表。
 import "../../electron/preload.js";
+import { mountModules, enabled } from "./modules.js";
 import { call } from "./files.js";
 import { ipcRenderer } from "./desktop.js";
 
@@ -10,6 +11,7 @@ window.toolbox.quota = {
   setPanel: visible => call("notch:quotaView", visible)
 };
 
+window.toolbox.features = {mountModules, enabled};
 window.toolbox.triggerShortcut = accelerator => call("shortcut:trigger", accelerator);
 
 window.toolbox.config.setMemoFontSize = size => call("config:setMemoFontSize", size);

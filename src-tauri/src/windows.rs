@@ -45,44 +45,64 @@ extern "C" {
     fn tm_quota();
     fn tm_quota_view(quota: bool);
     fn tm_close();
-    fn tm_configure(enabled: bool, delay: u32);
+    fn tm_configure(enabled: bool, delay: u32, memo: bool, quota: bool);
 }
 
 pub fn configure(app: &AppHandle, config: &Value) -> Result<(), String> {
-    let enabled = config["enabled"] == true;
-    let ms = config["hoverDelayMs"]
+    let notch = enabled(config, "notch");
+    let memo = enabled(config, "memo");
+    let quota = enabled(config, "quota");
+    let ms = config["notch"]["hoverDelayMs"]
         .as_u64()
         .filter(|v| *v <= 10000 && *v % 100 == 0)
         .ok_or("悬停时间须为 0–10 秒，最多一位小数")?;
-    app.run_on_main_thread(move || unsafe { tm_configure(enabled, ms as u32) })
+    app.run_on_main_thread(move || unsafe { tm_configure(notch, ms as u32, memo, quota) })
         .map_err(err)
 }
 
 pub fn init(app: &AppHandle, config: &Value) -> Result<(), String> {
     APP.set(app.clone()).map_err(|_| "重复初始化")?;
-    configure(app, &config["notch"])?;
-    // 先启用已有快捷键，新增组合被占用时不影响原操作。
-    let mut original = config["shortcuts"].clone();
-    original["quota"] = Value::Null;
-    if let Err(e) = keys(app, &original, || Ok(())) {
-        eprintln!("快捷键未启用，请在设置中修改 {e}");
+    configure(app, config)?;
+    // 启动时逐个注册，系统已占用的组合不影响其他功能。
+    let mut staged = config.clone();
+    staged["modules"] = json!({"memo":false,"quota":false});
+    staged["notch"]["enabled"] = json!(false);
+    if let Err(e) = keys(app, &staged, None, || Ok(())) {
+        eprintln!("主窗口快捷键未启用 {e}");
     }
-    if let Err(e) = keys(app, &config["shortcuts"], || Ok(())) {
-        eprintln!("AI 额度快捷键未启用 {e}");
+    for module in ["memo", "notch", "quota"] {
+        if enabled(config, module) {
+            let mut next = staged.clone();
+            update_modules(&mut next, &json!({(module):true}))?;
+            if let Err(e) = keys(app, &next, Some(&staged), || Ok(())) {
+                eprintln!("{module} 快捷键未启用 {e}");
+            }
+            staged = next;
+        }
     }
     Ok(())
 }
 
-// 先注册差集，全部成功并保存后再释放旧快捷键。互换两个组合键无需注销后抢占。
-pub fn keys(
-    app: &AppHandle,
-    value: &Value,
-    save: impl FnOnce() -> Result<(), String>,
-) -> Result<(), String> {
-    let old = KEYS.lock().map_err(err)?.clone();
+fn shortcut_plan(
+    config: &Value,
+    previous: Option<&Value>,
+    old: &[(Shortcut, &'static str)],
+) -> Result<Vec<(Shortcut, &'static str)>, String> {
+    let value = &config["shortcuts"];
     let mut next = Vec::new();
-    for name in ["quickMemo", "openMain", "notch", "quota"] {
-        if name == "quota" && value[name].is_null() {
+    for (name, module) in [
+        ("quickMemo", "memo"),
+        ("openMain", "settings"),
+        ("notch", "notch"),
+        ("quota", "quota"),
+    ] {
+        if !enabled(config, module) || (name == "quota" && value[name].is_null()) {
+            continue;
+        }
+        // 切换开关时不重试启动时已冲突的无关组合，避免它阻止用户停用其他功能。
+        if previous.is_some_and(|prev| enabled(prev, module))
+            && !old.iter().any(|(_, id)| *id == name)
+        {
             continue;
         }
         let text = string(&value[name]);
@@ -94,6 +114,18 @@ pub fn keys(
         }
         next.push((key, name));
     }
+    Ok(next)
+}
+
+// 先注册差集，全部成功并保存后再释放旧快捷键。互换两个组合键无需注销后抢占。
+pub fn keys(
+    app: &AppHandle,
+    config: &Value,
+    previous: Option<&Value>,
+    save: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let old = KEYS.lock().map_err(err)?.clone();
+    let next = shortcut_plan(config, previous, &old)?;
     let global = app.global_shortcut();
     let mut added = Vec::new();
     let result = (|| {
@@ -151,9 +183,15 @@ pub fn trigger(app: &AppHandle, key: Shortcut, local: bool) -> Result<(), String
         Some("openMain") => main_window(app, true),
         Some("notch") => toggle(app),
         Some("quota") => {
-            let enabled =
-                app.state::<Mutex<Store>>().lock().map_err(err)?.config["notch"]["enabled"] == true;
-            if enabled {
+            let notch = {
+                let state = app.state::<Mutex<Store>>();
+                let store = state.lock().map_err(err)?;
+                if !enabled(&store.config, "quota") {
+                    return Ok(());
+                }
+                enabled(&store.config, "notch")
+            };
+            if notch {
                 app.run_on_main_thread(|| unsafe { tm_quota() })
                     .map_err(err)
             } else {
@@ -207,12 +245,18 @@ pub fn toggle(app: &AppHandle) -> Result<(), String> {
 }
 
 #[no_mangle]
-extern "C" fn tm_state(expanded: bool, keyboard: bool, quota: bool) {
+extern "C" fn tm_state(
+    expanded: bool,
+    keyboard: bool,
+    quota: bool,
+    memo_enabled: bool,
+    quota_enabled: bool,
+) {
     if let Some(app) = APP.get() {
         let _ = app.emit_to(
             "notch",
             "notch:state",
-            json!({"expanded":expanded,"keyboardOpened":keyboard,"quota":quota,"inset":0}),
+            json!({"expanded":expanded,"keyboardOpened":keyboard,"quota":quota,"memoEnabled":memo_enabled,"quotaEnabled":quota_enabled,"inset":0}),
         );
     }
 }
@@ -290,6 +334,9 @@ pub fn quick(app: &AppHandle, context: Value) -> Result<(), String> {
     {
         let state = app.state::<Mutex<Store>>();
         let mut store = state.lock().map_err(err)?;
+        if !enabled(&store.config, "memo") {
+            return Err("每日备忘已关闭".into());
+        }
         store.quick = context;
         store.saving = false;
     }

@@ -325,6 +325,13 @@
     calendar.insertAdjacentHTML("beforeend", '<div id="qRows"></div>');
     const rows = document.querySelector("#qRows"),
       switcher = calendar.querySelector(".q-switch");
+    const content = document.getElementById("notchContent");
+    const side = document.createElement("section");
+    side.className = "q-side";
+    side.setAttribute("aria-label", "AI 额度");
+    side.hidden = true;
+    content.append(side);
+    let expanded = false, available = false;
     const periodKey = "notch.quota.period";
     let period = localStorage.getItem(periodKey) === "weekly" ? "weekly" : "5h";
     let detailId = "",
@@ -541,7 +548,7 @@
       );
     }
     function mode(visible) {
-      calendar.classList.toggle("quota-active", visible);
+      calendar.classList.toggle("quota-active", visible && side.hidden);
       rows.hidden = !visible;
       for (const b of switcher.querySelectorAll("button:not(.q-refresh)"))
         b.setAttribute(
@@ -586,7 +593,8 @@
         )?.focus({ preventScroll: true });
       }
     };
-    calendar.addEventListener("click", async (e) => {
+    content.addEventListener("click", async (e) => {
+      if (!available || !e.target.closest(".q-switch,#qRows")) return;
       const act = e.target.closest("[data-action]")?.dataset.action;
       if (!act) return;
       const [kind, id, index] = act.split(":");
@@ -619,19 +627,32 @@
     });
     mode(false);
     window.toolbox.notch.onState((s) => {
-      if (s.expanded) {
-        mode(!!s.quota);
-        render();
-        load();
-      } else {
+      expanded = s.expanded;
+      if (!expanded) {
         detailId = "";
         showOther = false;
+        return;
+      }
+      available = s.quotaEnabled !== false;
+      // 停用备忘后，日历和额度可并排显示，不覆盖用户记忆的左栏页签。
+      const paired = s.memoEnabled === false && available;
+      side.hidden = !paired;
+      switcher.querySelector('[data-action="quota"]').inert = paired;
+      switcher.hidden = !available;
+      if (paired) side.append(switcher, rows);
+      else if (side.contains(rows)) {
+        calendar.prepend(switcher);
+        calendar.append(rows);
+      }
+      mode(available && (paired || !!s.quota));
+      if (available) {
+        render();
+        load();
       }
     });
-    api.on("changed", load);
-    load();
+    api.on("changed", () => { if (expanded && available) load(); });
     setInterval(() => {
-      if (calendar.classList.contains("quota-active")) {
+      if (expanded && !rows.hidden) {
         updateResetTimes(rows);
       }
     }, 1000);
@@ -706,13 +727,13 @@
       document.querySelector("#saveQuotaShortcut").onclick = () =>
         h.saveShortcuts().then(load).catch(report);
       api.on("open", (id) => {
+        if (!h.enabled()) return;
         if (id) select(id);
         h.open();
         load();
       });
       api.on("error", (msg) => report(msg));
-      api.on("changed", load);
-      load();
+      api.on("changed", () => { if (shown && h.enabled()) load(); });
     },
   };
   const periods = () =>

@@ -18,6 +18,34 @@ fn string(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
 }
 
+const MODULES: [&str; 5] = ["dashboard", "memo", "quota", "textDiff", "smoke"];
+
+// 旧版没有 modules 字段。刘海始终使用原来的配置，避免两个入口互相覆盖。
+fn enabled(config: &Value, name: &str) -> bool {
+    match name {
+        "notch" => config["notch"]["enabled"] != false,
+        "settings" => true,
+        _ => config["modules"][name] != false,
+    }
+}
+fn update_modules(config: &mut Value, patch: &Value) -> Result<(), String> {
+    let changes = patch.as_object().ok_or("功能设置格式错误")?;
+    if !config["modules"].is_null() && !config["modules"].is_object() {
+        return Err("功能设置格式错误，已保留原配置".into());
+    }
+    for (name, on) in changes {
+        if !on.is_boolean() || !(MODULES.contains(&name.as_str()) || name == "notch") {
+            return Err("功能设置无效".into());
+        }
+        if name == "notch" {
+            config["notch"]["enabled"] = on.clone();
+        } else {
+            config["modules"][name] = on.clone();
+        }
+    }
+    Ok(())
+}
+
 fn settings(app: &AppHandle, store: &mut Store, op: &str, args: &Value) -> Reply {
     let mut next = store.config.clone();
     let a = &args[0];
@@ -30,6 +58,7 @@ fn settings(app: &AppHandle, store: &mut Store, op: &str, args: &Value) -> Reply
         {
             next["memoFontSize"] = a.clone()
         }
+        "config:setModules" => update_modules(&mut next, a)?,
         "config:setNotchEnabled" => next["notch"]["enabled"] = json!(a == true),
         "config:setNotchHoverDelay" => {
             if !a.as_u64().is_some_and(|n| n <= 10000 && n % 100 == 0) {
@@ -96,8 +125,20 @@ fn settings(app: &AppHandle, store: &mut Store, op: &str, args: &Value) -> Reply
         }
         _ => return Err("不支持的配置项".into()),
     }
-    if op == "config:setShortcuts" {
-        windows::keys(app, a, || store.save_config(&next))?;
+    let switched = |name: &str| enabled(&next, name) != enabled(&store.config, name);
+    let memo_changed = switched("memo");
+    let quota_changed = switched("quota");
+    let shortcuts_changed = memo_changed || quota_changed || switched("notch");
+    if memo_changed && !enabled(&next, "memo") && app.get_webview_window("quick").is_some() {
+        return Err("请先完成极速备忘编辑".into());
+    }
+    if op == "config:setShortcuts" || shortcuts_changed {
+        windows::keys(
+            app,
+            &next,
+            shortcuts_changed.then_some(&store.config),
+            || store.save_config(&next),
+        )?;
     } else if let Err(e) = store.save_config(&next) {
         if op == "config:setOpenAtLogin" {
             let login = app.autolaunch();
@@ -120,8 +161,11 @@ fn settings(app: &AppHandle, store: &mut Store, op: &str, args: &Value) -> Reply
         }
         let _ = app.emit("memo:changed", ());
     }
-    if notch_changed {
-        windows::configure(app, &next["notch"])?;
+    if quota_changed {
+        quota::set_enabled(app, enabled(&next, "quota"))?;
+    }
+    if notch_changed || memo_changed || quota_changed {
+        windows::configure(app, &next)?;
     }
     let _ = app.emit_to("main", "config:changed", &next);
     let _ = app.emit_to("quick", "config:changed", public_config(&next));
@@ -179,6 +223,24 @@ fn handle(window: tauri::WebviewWindow, op: &str, args: Value) -> Reply {
         return quota::dispatch(app, op, &args[0], main);
     }
     let state = app.state::<Mutex<Store>>();
+    // 延迟到达的窗口事件也必须遵守开关。主窗口 ready 仍需投递额度导航。
+    if matches!(
+        op,
+        "notch:toggle" | "notch:openNote" | "notch:quickMemo" | "notch:quotaView" | "poem:fetch"
+    ) {
+        let store = state.lock().map_err(err)?;
+        let module = match op {
+            "notch:openNote" | "notch:quickMemo" => "memo",
+            "notch:quotaView" if args[0] == true => "quota",
+            "poem:fetch" => "dashboard",
+            _ => "notch",
+        };
+        if !enabled(&store.config, module)
+            || (op.starts_with("notch:") && !enabled(&store.config, "notch"))
+        {
+            return Err("该功能已关闭".into());
+        }
+    }
     match op {
         "shortcut:trigger" if main => {
             windows::trigger(app, string(&args[0]).parse().map_err(err)?, true)?
@@ -216,6 +278,9 @@ fn handle(window: tauri::WebviewWindow, op: &str, args: Value) -> Reply {
                 Some("file") => store.file(op, &args, quick),
                 Some("dialog") => store.dialog(op, &args),
                 Some("memo") => {
+                    if !enabled(&store.config, "memo") {
+                        return Err("每日备忘已关闭".into());
+                    }
                     let result = store.memo(op, &args)?;
                     if !matches!(op, "memo:listData" | "memo:listNotes" | "memo:snapshot") {
                         let _ = app.emit("memo:changed", ());
@@ -256,7 +321,7 @@ fn main() {
             }
             store.watch(handle)?;
             let config = store.config.clone();
-            quota::start(&handle, &store.home);
+            quota::start(handle, &store.home, enabled(&config, "quota"));
             app.manage(Mutex::new(store));
             windows::init(handle, &config)?;
             handle

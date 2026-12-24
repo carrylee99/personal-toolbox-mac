@@ -1,0 +1,29 @@
+#moduleSettings { gap: 12px; }
+.module-options-head { display: flex; align-items: center; justify-content: space-between; }
+.module-options-head h3 { margin: 0; }
+#moduleSettings button { box-shadow: none; border: none; background: transparent; transform: none; }
+#moduleSettings #resetModules { color: var(--sky); font-size: 13px; }
+#moduleSettings #resetModules:disabled { color: var(--muted); cursor: default; }
+#moduleOptions { display: block; border-radius: 11px; padding: 0 16px; background: var(--surface); border: 1px solid var(--line); }
+#moduleOptions button {
+  display: flex; width: 100%; align-items: center; text-align: left; padding: 11px 2px;
+  font-size: 14px; line-height: 1.5; color: var(--text); border-radius: 0; gap: 13px;
+}
+#moduleOptions button + button { border-top: 1px solid var(--line); }
+#moduleOptions button:hover, #moduleSettings #resetModules:enabled:hover { background: var(--surface-soft); }
+#moduleSettings button:focus-visible { outline: 2px solid var(--sky); outline-offset: -2px; }
+#moduleOptions strong { font-weight: 550; }
+#moduleOptions small { font-size: 12px; display: block; font-weight: 400; color: var(--muted); margin-top: 2px; }
+.module-icon { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; background: var(--accent-softer); color: var(--sky); flex: none; }
+.module-icon :is(svg,.nav-icon) { width: 18px; height: 18px; color: inherit; }
+.module-icon .nav-icon:not(svg) { background: currentColor; -webkit-mask: url("./tabler/gauge.svg") center/contain no-repeat; mask: url("./tabler/gauge.svg") center/contain no-repeat; }
+[aria-checked=false] .module-icon { background: var(--surface-tint); color: var(--muted); }
+#moduleOptions button > i { margin-left: auto; flex: none; display: block; width: 34px; height: 20px; border-radius: 12px; background: var(--line-strong); padding: 3px; }
+#moduleOptions button > i::after { content: ""; display: block; width: 14px; height: 14px; background: white; border-radius: 50%; transition: transform .14s ease; }
+#moduleOptions [aria-checked=true] > i { background: var(--accent-strong); }
+#moduleOptions [aria-checked=true] > i::after { transform: translateX(14px); }
+#moduleSummary { margin: 0; }
+#dashboardModule .dashboard-grid:has(#todayTodoTile[hidden]) .time-tile { grid-column: 1 / -1; }
+@media (max-height: 700px) {
+  #moduleOptions button { padding-block: 7px; }
+}

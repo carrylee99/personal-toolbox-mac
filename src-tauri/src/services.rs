@@ -149,6 +149,9 @@ pub fn manual(app: &AppHandle, op: &str) -> Reply {
     let state = app.state::<Mutex<Store>>();
     let (config, notes) = {
         let store = state.lock().map_err(err)?;
+        if !crate::enabled(&store.config, "memo") {
+            return Err("每日备忘已关闭".into());
+        }
         (store.config.clone(), memo::ordered(&store.notes()?))
     };
     if op == "memo:testFeishuBot" {
@@ -166,7 +169,16 @@ fn check(app: &AppHandle) -> Result<(), String> {
     let day = now.format("%Y-%m-%d").to_string();
     let minute = now.format("%H:%M").to_string();
     let state = app.state::<Mutex<Store>>();
-    let config = state.lock().map_err(err)?.config.clone();
+    let config = {
+        let store = state.lock().map_err(err)?;
+        if !crate::enabled(&store.config, "memo") {
+            return Ok(());
+        }
+        store.config.clone()
+    };
+    let still_enabled = || -> Result<bool, String> {
+        Ok(crate::enabled(&state.lock().map_err(err)?.config, "memo"))
+    };
     let reminder = &config["memo"]["deadlineNotify"];
     let bot = &config["memo"]["feishu"];
     let auto = bot["enabled"] == true
@@ -196,7 +208,7 @@ fn check(app: &AppHandle) -> Result<(), String> {
             .collect();
         if !due.is_empty() {
             let mut sent = false;
-            if reminder["channels"]["macos"] == true {
+            if reminder["channels"]["macos"] == true && still_enabled()? {
                 let body = due
                     .iter()
                     .take(3)
@@ -211,7 +223,7 @@ fn check(app: &AppHandle) -> Result<(), String> {
                     .show()
                     .is_ok();
             }
-            if reminder["channels"]["feishu"] == true {
+            if reminder["channels"]["feishu"] == true && still_enabled()? {
                 match send(&config, &due, "deadline") {
                     Ok(_) => sent = true,
                     Err(e) => eprintln!("截止提醒失败 {e}"),
@@ -238,7 +250,10 @@ fn check(app: &AppHandle) -> Result<(), String> {
             }
         }
     }
-    if auto && send(&config, &pending(&config, notes), "auto")?["skipped"] == false {
+    if auto
+        && still_enabled()?
+        && send(&config, &pending(&config, notes), "auto")?["skipped"] == false
+    {
         let mut store = state.lock().map_err(err)?;
         let mut next = store.config.clone();
         let current = &mut next["memo"]["feishu"];

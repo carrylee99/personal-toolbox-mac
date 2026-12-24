@@ -3,9 +3,9 @@
 // AppKit 回调都在主线程执行。整台 Mac 共享一组指针监听与一个面板，
 // 鼠标静止时无需每屏轮询。只观测鼠标，不监听其他应用的按键或按下内容。
 extern void tm_request_panel(void);
-extern void tm_state(bool expanded, bool keyboard, bool quota);
+extern void tm_state(bool expanded, bool keyboard, bool quota, bool memoEnabled, bool quotaEnabled);
 static NSString *const notchQuotaPreference = @"notch.lastSelectedQuota";
-static BOOL showQuota;
+static BOOL showQuota, memoEnabled, quotaEnabled;
 
 extern void tm_release_panel(void);
 
@@ -117,7 +117,7 @@ static void closePanel(BOOL fromExit) {
     // 会留下 AppKit 的临时焦点状态，导致返回设置页后首个操作失效。
     BOOL restore=panel.isKeyWindow && previousWindow.isVisible;
     panel.ignoresMouseEvents=YES;
-    tm_state(false,false,false);
+    tm_state(false,false,false,memoEnabled,quotaEnabled);
     animateVisibility(NO);
     // 等待 AppKit 淡出结束，快速移回只反向动画，不重建窗口。
     [hideTimer invalidate];
@@ -157,7 +157,7 @@ static void present(void) {
         [panel makeFirstResponder:browser];
         [panel makeKeyAndOrderFront:nil];
     }
-    tm_state(true,keyboard,showQuota);
+    tm_state(true,keyboard,showQuota,memoEnabled,quotaEnabled);
 }
 
 static void openPanel(NSScreen *screen, BOOL byKey, BOOL forceQuota) {
@@ -168,7 +168,7 @@ static void openPanel(NSScreen *screen, BOOL byKey, BOOL forceQuota) {
     exitTimer=nil;
     activeScreen=screen ?: NSScreen.mainScreen;
     // 首次使用默认日历。额度快捷键只覆盖本次打开，不改变手动选择。
-    showQuota=forceQuota || [NSUserDefaults.standardUserDefaults boolForKey:notchQuotaPreference];
+    showQuota=quotaEnabled && (!memoEnabled || forceQuota || [NSUserDefaults.standardUserDefaults boolForKey:notchQuotaPreference]);
     expanded=YES;
     keyboard=byKey;
     reversing=suppressed=NO;
@@ -230,7 +230,13 @@ static void track(NSEvent *event) {
     }];
 }
 
-void tm_configure(bool on, unsigned int millis) {
+void tm_configure(bool on, unsigned int millis, bool memo, bool quota) {
+    if (memoEnabled!=memo || quotaEnabled!=quota) {
+        closePanel(NO);
+        reversing=NO;
+    }
+    memoEnabled=memo;
+    quotaEnabled=quota;
     enabled=on;
     delay=millis/1000.0;
     cancelHover();
@@ -268,14 +274,14 @@ void tm_configure(bool on, unsigned int millis) {
 
 // 已展开日历时直接切换左栏，不重复开关非激活窗口。
 void tm_quota(void) {
-    if (!enabled) return;
+    if (!enabled || !quotaEnabled) return;
     if (expanded && showQuota) {
         closePanel(NO);
         return;
     }
     if (expanded) {
         showQuota=YES;
-        tm_state(true,keyboard,true);
+        tm_state(true,keyboard,true,memoEnabled,quotaEnabled);
     } else {
         openPanel(pointerScreen(),YES,YES);
     }
