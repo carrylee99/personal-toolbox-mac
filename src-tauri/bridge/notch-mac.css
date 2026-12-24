@@ -15,3 +15,16 @@ body .notch-content, body.is-expanded .notch-content {
   opacity: 1;
   transition: none;
 }
+
+/* 独立关闭每日备忘时仍保留日历和收起按钮。 */
+.no-memo .notch-agenda { position: absolute; top: 7px; right: 10px; padding: 0; }
+.no-memo .agenda-head { height: 28px; }
+.no-memo .notch-agenda > :not(.agenda-head), .no-memo .agenda-head > :not(#notchClose) { display: none; }
+.no-memo .notch-calendar { padding: 12px 12px 10px; }
+.calendar-only { grid-template-columns: minmax(0,1fr); }
+.calendar-only .calendar-head { padding-right: 42px; }
+.calendar-only .notch-calendar { padding-inline: 24px; border: none; }
+.q-side { display: flex; flex-direction: column; padding: 8px 14px; min-height: 0; min-width: 0; }
+.q-side .q-switch { margin: 0 35px 7px 0; }
+.q-side [data-action="date"] { display: none; }
+.q-side .q-switch [data-action="quota"] { pointer-events: none; background: none; padding-left: 0; }

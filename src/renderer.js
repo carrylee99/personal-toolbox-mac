@@ -109,6 +109,9 @@
     };
   }
 
+  const features = bridgeApi?.features;
+  const enabled = key => !features || features.enabled(state.config, key);
+  if (features) validSettingsTabs.add("modules");
   const quota = window.aiQuota;
   if (quota) validModules.add("quota");
 
@@ -362,7 +365,7 @@
   }
 
   function setActiveModule(moduleName) {
-    if (!validModules.has(moduleName)) {
+    if (!validModules.has(moduleName) || !enabled(moduleName)) {
       return;
     }
     state.activeModule = moduleName;
@@ -926,12 +929,13 @@
   }
 
   async function loadSmoke() {
-    state.smoke = await api.smoke.list();
+    if (enabled("smoke")) state.smoke = await api.smoke.list();
   }
 
   let memoLoadId = 0;
   async function loadMemo() {
     const id = ++memoLoadId;
+    if (!enabled("memo")) return;
     const data = await api.memo.listData();
     if (id !== memoLoadId) return;
     state.memoNotes = data.notes;
@@ -943,9 +947,28 @@
     }
   }
 
+  async function applyModules(config) {
+    const loadNotes = !enabled("memo") && features.enabled(config, "memo");
+    const loadTests = !enabled("smoke") && features.enabled(config, "smoke");
+    state.config = config;
+    if (!enabled("memo")) memoLoadId++;
+    if (!enabled("textDiff")) window.clearTimeout(timers.get("textDiff"));
+    renderShell();
+    try {
+      await Promise.all([loadNotes && loadMemo(), loadTests && loadSmoke()]);
+    } catch (error) {
+      setToast("设置已保存，读取数据失败：" + error.message, true);
+    }
+    renderAll();
+  }
+
   async function reloadAll() {
     try {
       await loadConfig();
+      if (features) {
+        renderShell();
+        renderSettings();
+      }
       await Promise.all([loadSmoke(), loadMemo()]);
       renderAll();
     } catch (error) {
@@ -958,6 +981,7 @@
   }
 
   async function refreshMemoFromExternalChange() {
+    if (!enabled("memo")) return;
     try {
       await loadMemo();
       renderDashboard();
@@ -976,13 +1000,25 @@
   function renderAll() {
     renderShell();
     renderDashboard();
-    renderSmoke();
-    renderMemo();
-    renderTextDiff();
+    if (enabled("smoke")) renderSmoke();
+    if (enabled("memo")) renderMemo();
+    if (enabled("textDiff")) renderTextDiff();
     renderSettings();
   }
 
   function renderShell() {
+    if (!enabled(state.activeModule)) {
+      const fallback = ["dashboard", "memo", "quota", "textDiff", "smoke", "settings"].find(enabled);
+      setActiveModule(fallback);
+      if (fallback === "settings") setSettingsTab("modules");
+    }
+    if (state.activeModule === "dashboard" && !timers.has("dashboard-clock")) {
+      renderDashboardTime();
+      timers.set("dashboard-clock", window.setInterval(renderDashboardTime, 1000));
+    } else if (state.activeModule !== "dashboard") {
+      clearInterval(timers.get("dashboard-clock"));
+      timers.delete("dashboard-clock");
+    }
     if (state.activeModule !== "memo" && state.memoDrawerOpen) {
       state.memoDrawerOpen = false;
       renderMemoDrawer();
@@ -993,6 +1029,7 @@
     refs.sidebarToggleButton.title = state.sidebarCollapsed ? "展开侧栏" : "收起侧栏";
     refs.vaultLabel.textContent = state.config ? state.config.vaultPath : "Vault 未连接";
     document.querySelectorAll(".nav-button").forEach((button) => {
+      button.hidden = !enabled(button.dataset.module);
       button.classList.toggle("is-active", button.dataset.module === state.activeModule);
     });
     quota?.activate(state.activeModule === "quota");
@@ -1008,6 +1045,7 @@
   }
 
   function renderDashboard(options) {
+    if (!enabled("dashboard")) return;
     renderDashboardTime();
     renderDashboardTodo();
     renderDailyPoem();
@@ -1034,6 +1072,7 @@
   }
 
   function renderDashboardTodo() {
+    if (!enabled("dashboard") || !enabled("memo")) return;
     const todayKey = getTodayKey();
     const todoNotes = state.memoNotes.filter((note) => !note.completed);
     const todayTodo = todoNotes.filter((note) => {
@@ -2271,6 +2310,7 @@
   }
 
   function renderMemo() {
+    if (!enabled("memo")) return;
     renderDashboardTodo();
     renderMemoShell();
     renderMemoListView();
@@ -2682,6 +2722,7 @@
       button.setAttribute("aria-selected", String(button.dataset.settingsTab === state.settingsTab));
       button.tabIndex = button.dataset.settingsTab === state.settingsTab ? 0 : -1;
     });
+    moduleSettings?.render();
     refs.notchEnabledInput.checked = !state.config.notch || state.config.notch.enabled !== false;
     refs.previewNotchButton.disabled = !refs.notchEnabledInput.checked;
     refs.notchHoverDelayInput.value = (state.config.notch?.hoverDelayMs ?? 2000) / 1000;
@@ -3001,7 +3042,8 @@
           return;
         }
         const accelerator = normalizeRecordedKey(event);
-        if (accelerator && Object.values(state.config?.shortcuts || {}).includes(accelerator)) {
+        if (accelerator && Object.entries(state.config?.shortcuts || {}).some(([key, value]) =>
+          value === accelerator && enabled(key === "quickMemo" ? "memo" : key))) {
           event.preventDefault();
           bridgeApi.triggerShortcut(accelerator).catch((error) => setToast(error.message, true));
         }
@@ -3388,7 +3430,7 @@
       }
     });
     refs.saveNotchHoverDelayButton.addEventListener("click", saveNotchHoverDelay);
-    refs.notchEnabledInput.addEventListener("change", async () => {
+    if (!features) refs.notchEnabledInput.addEventListener("change", async () => {
       refs.notchEnabledInput.disabled = true;
       try {
         state.config = await api.config.setNotchEnabled(refs.notchEnabledInput.checked);
@@ -3417,6 +3459,7 @@
     if (quota) {
       bindShortcutInput(quota.shortcut);
       quota.bind({
+        enabled: () => !!state.config && enabled("quota"),
         open() { setActiveModule("quota"); renderShell(); },
         settings() { setActiveModule("settings"); setSettingsTab("shortcuts"); renderShell(); renderSettings(); quota.shortcut.focus(); },
         saveShortcuts, setToast
@@ -3446,6 +3489,7 @@
       applyTheme(config.theme);
     });
     api.memo.onOpenNote(async (noteId) => {
+      if (!enabled("memo")) return;
       try {
         await loadMemo();
         if (!state.memoNotes.some((note) => note.id === noteId)) {
@@ -3515,8 +3559,8 @@
   $("saveGroupSeparator").addEventListener("click", () => saveGroupSeparator($("quickMemoGroupSeparatorInput").value));
   $("resetGroupSeparator").addEventListener("click", () => saveGroupSeparator("#"));
   $("quickMemoGroupSeparatorInput").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); saveGroupSeparator(event.target.value); } });
+  const moduleSettings = features?.mountModules(() => state.config, applyModules, setToast);
   bindEvents();
-  timers.set("dashboard-clock", window.setInterval(renderDashboardTime, 1000));
   timers.set("memo-boundary", window.setInterval(() => {
     if (state.activeModule === "memo" && !state.memoDrawerOpen) renderMemoListView();
   }, 30000));

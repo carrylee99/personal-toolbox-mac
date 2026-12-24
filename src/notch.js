@@ -28,6 +28,7 @@
   });
   let refreshId = 0;
   let expanded = false;
+  let memoEnabled = !api.features;
   const saving = new Set();
 
   function showError(message) {
@@ -209,6 +210,7 @@
   }
 
   async function refresh() {
+    if (!memoEnabled) return;
     const id = ++refreshId;
     try {
       const loaded = await api.memo.listData();
@@ -250,6 +252,15 @@
     content.setAttribute("aria-hidden", String(!expanded));
     document.body.classList.toggle("is-expanded", expanded);
     if (opening) {
+      memoEnabled = state.memoEnabled !== false;
+      content.classList.toggle("no-memo", !memoEnabled);
+      content.classList.toggle("calendar-only", !memoEnabled && state.quotaEnabled === false);
+      if (!memoEnabled) {
+        refreshId++;
+        notes = [];
+        groups = [];
+        showError("");
+      }
       // 每次唤出恢复全部待办，避免上次日期筛选把任务藏起来。
       filterMode = "all";
       list.scrollTop = 0;
@@ -263,7 +274,7 @@
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") { event.preventDefault(); api.notch.collapse(); }
   });
-  api.memo.onChanged(refresh);
+  api.memo.onChanged(() => { if (expanded) refresh(); });
   // 使用相同时间窗口，保持跨过七天延期边界时主列表与刘海一致。
   setInterval(() => expanded && render(), 30000);
   refresh();
