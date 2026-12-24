@@ -27,18 +27,14 @@ class DailyPoemService {
     this.inflight = new Map();
   }
 
-  async getDailyPoem(dateKey) {
+  async getDailyPoem(dateKey, previousTitle) {
     const normalizedDateKey = normalizeDateKey(dateKey);
-    const cached = await this.getCachedPoem(normalizedDateKey);
-    if (cached) {
-      return Object.assign({}, cached, { cached: true });
-    }
-
+    // 自动加载与手动切换共用同一个在途请求，避免旧的缓存读取覆盖新选择。
     if (this.inflight.has(normalizedDateKey)) {
       return this.inflight.get(normalizedDateKey);
     }
 
-    const pending = this.fetchAndCacheDailyPoem(normalizedDateKey);
+    const pending = this.fetchAndCacheDailyPoem(normalizedDateKey, previousTitle);
     this.inflight.set(normalizedDateKey, pending);
     try {
       return await pending;
@@ -47,27 +43,47 @@ class DailyPoemService {
     }
   }
 
-  async fetchAndCacheDailyPoem(dateKey) {
+  async fetchAndCacheDailyPoem(dateKey, previousTitle) {
+    if (!previousTitle) {
+      const cached = await this.getCachedPoem(dateKey);
+      if (cached) return { ...cached, cached: true };
+    }
+    const poem = await this.selectPoem(dateKey, previousTitle);
+    // 只覆盖当天的选诗。写入失败时仍可阅读，不再重复联网。
+    try {
+      await this.saveCachedPoem(poem);
+    } catch (error) {
+      console.error("每日诗词缓存写入失败", error);
+    }
+    return poem;
+  }
+
+  async selectPoem(dateKey, previousTitle) {
+    // 古诗词网一次返回多首全文。仅手动换诗时消费当日余下的篇目，不预取其他站点。
+    if (previousTitle && this.batch?.dateKey === dateKey) {
+      const next = this.batch.works.shift();
+      if (next && next.title !== previousTitle) {
+        const { works, ...meta } = this.batch;
+        return { ...next, ...meta, cached: true };
+      }
+    }
+    this.batch = null;
     const failures = [];
     for (const [sourceName, read] of SOURCES) {
       let work;
       try {
-        work = await read(this.fetchText, dateKey);
-        if (!work.title || !validVerse(work.content)) {
+        work = await read(this.fetchText, dateKey, previousTitle);
+        if (!work.title || work.title === previousTitle || !validVerse(work.content)) {
           throw new Error("未解析到完整诗词");
         }
       } catch (error) {
         failures.push(sourceName + "：" + error.message);
         continue;
       }
-      const poem = { ...work, dateKey, sourceName, fetchedAt: new Date().toISOString(), cached: false };
-      // 缓存写入失败不应丢掉已读到的正文，也不应触发额外的联网请求。
-      try {
-        await this.saveCachedPoem(poem);
-      } catch (error) {
-        console.error("每日诗词缓存写入失败", error);
-      }
-      return poem;
+      const { remaining, ...selected } = work;
+      const meta = { dateKey, sourceName, fetchedAt: new Date().toISOString() };
+      if (remaining?.length) this.batch = { ...meta, works: remaining };
+      return { ...selected, ...meta, cached: false };
     }
     throw new Error(failures.join("；"));
   }
@@ -219,10 +235,21 @@ function validVerse(content) {
     && !/(?:…|\.\.\.)$|系统发生错误|访问过于频繁|验证码/.test(content);
 }
 
-async function readYunshuwu(fetch, dateKey) {
+// 首次仍按日期选取。手动切换从当前标题之后开始，目录末尾回绕，单篇重复则换源。
+function workIndex(works, dailyIndex, previousTitle) {
+  const current = previousTitle ? works.findIndex(work => work.title === previousTitle) : -1;
+  if (current < 0) return dailyIndex % works.length;
+  for (let i = 1; i < works.length; i++) {
+    const index = (current + i) % works.length;
+    if (works[index].title !== previousTitle) return index;
+  }
+  throw new Error("当前目录没有其他诗词");
+}
+
+async function readYunshuwu(fetch, dateKey, previousTitle) {
   const works = parseCatalog(await fetch(CATALOG_URL));
   if (!works.length) throw new Error("未读取到诗词目录");
-  const selected = works[hashText(dateKey) % works.length];
+  const selected = works[workIndex(works, hashText(dateKey), previousTitle)];
   const sourceUrl = new URL(selected.href, SOURCE_BASE_URL).toString();
   return { ...parsePoemDetail(await fetch(sourceUrl), selected.title), sourceUrl };
 }
@@ -236,7 +263,7 @@ function verseText(html) {
     .split(/\n+/).map(cleanInlineText).filter(Boolean).join("\n");
 }
 
-async function readGushici(fetch, dateKey) {
+async function readGushici(fetch, dateKey, previousTitle) {
   // 作者页直接提供全文。每天切换一页，轮完十页再换页内位置。
   const day = dayNumber(dateKey);
   const page = day % 10 + 1;
@@ -251,28 +278,32 @@ async function readGushici(fetch, dateKey) {
     if (validVerse(content)) works.push({ title: cleanInlineText(title[2]), content, sourceUrl: base + title[1] });
   }
   if (!works.length) throw new Error("未读取到作者页全文");
-  return works[Math.floor(day / 10) % works.length];
+  const index = workIndex(works, Math.floor(day / 10), previousTitle);
+  const remaining = works.slice(index + 1).concat(works.slice(0, index))
+    .filter(work => work.title !== previousTitle && work.title !== works[index].title);
+  return { ...works[index], remaining };
 }
 
 // 这两个站点的目录只有摘要，必须取详情页的原文区域，并核对作者。
-async function readDetail(fetch, dateKey, catalog, links, verse) {
-  const works = [...(await fetch(catalog)).matchAll(links)];
+async function readDetail(fetch, dateKey, previousTitle, catalog, links, verse) {
+  const works = Array.from((await fetch(catalog)).matchAll(links),
+    ([, href, title]) => ({ href, title: cleanInlineText(title) }));
   if (!works.length) throw new Error("未读取到诗词目录");
-  const [, href, title] = works[dayNumber(dateKey) % works.length];
+  const { href, title } = works[workIndex(works, dayNumber(dateKey), previousTitle)];
   const sourceUrl = new URL(href, catalog).toString();
   const body = (await fetch(sourceUrl)).match(verse);
   if (!body) throw new Error("未读取到诗词原文");
-  return { title: cleanInlineText(title), content: verseText(body[1]), sourceUrl };
+  return { title, content: verseText(body[1]), sourceUrl };
 }
 
-function readShicile(fetch, dateKey) {
-  return readDetail(fetch, dateKey, "https://www.shicile.com/author/maozedong/p-1",
+function readShicile(fetch, dateKey, previousTitle) {
+  return readDetail(fetch, dateKey, previousTitle, "https://www.shicile.com/author/maozedong/p-1",
     /class="card-link" href="(\/detail\/\d+)"\s*>([^<]+)<\/a>/g,
     /<span>毛泽东<\/span><\/p>\s*<div class="card-content">([\s\S]*?)<\/div>/);
 }
 
-function readGushiju(fetch, dateKey) {
-  return readDetail(fetch, dateKey, "https://www.gushiju.net/shici/z-%E6%AF%9B%E6%B3%BD%E4%B8%9C",
+function readGushiju(fetch, dateKey, previousTitle) {
+  return readDetail(fetch, dateKey, previousTitle, "https://www.gushiju.net/shici/z-%E6%AF%9B%E6%B3%BD%E4%B8%9C",
     /class="biaoti"><a href="(\/shici\/\d+)">《([^\n]+?)》\s*[^<]*<em>毛泽东<\/em>/g,
     />毛泽东<\/a>\s*<\/div>\s*<div class="shici-content[^"]*">\s*<div class="shici-text">([\s\S]*?)<\/div>/);
 }

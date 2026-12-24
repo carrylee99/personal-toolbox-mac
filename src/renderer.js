@@ -188,6 +188,7 @@
     todayTodoCount: $("todayTodoCount"),
     todayTodoSummary: $("todayTodoSummary"),
     dailyPoemTitle: $("dailyPoemTitle"),
+    nextPoemButton: $("nextPoemButton"),
     dailyPoemContent: $("dailyPoemContent"),
     dailyPoemSource: $("dailyPoemSource"),
     smokeModule: $("smokeModule"),
@@ -1084,6 +1085,9 @@
   }
 
   function renderDailyPoem() {
+    refs.nextPoemButton.disabled = state.dailyPoemLoading || !state.dailyPoem;
+    refs.nextPoemButton.querySelector("span").textContent =
+      state.dailyPoemLoading && state.dailyPoem ? "切换中" : "换一首";
     if (state.dailyPoemLoading && !state.dailyPoem) {
       refs.dailyPoemTitle.textContent = "联网读取中";
       refs.dailyPoemContent.textContent = "正在从网页获取今日诗词...";
@@ -1113,28 +1117,33 @@
       state.dailyPoem.sourceUrl;
   }
 
-  async function loadDailyPoem(force) {
+  async function loadDailyPoem(force, next = false) {
     const dateKey = getTodayKey();
     const dateChanged = Boolean(state.dailyPoemDateKey && state.dailyPoemDateKey !== dateKey);
-    if (state.dailyPoemLoading) {
+    if (state.dailyPoemLoading || !enabled("dashboard")) {
       return;
     }
-    if (!force && state.dailyPoem && !state.dailyPoem.error && state.dailyPoemDateKey === dateKey) {
+    if (!force && !next && state.dailyPoem && !state.dailyPoem.error && state.dailyPoemDateKey === dateKey) {
       return;
     }
 
     state.dailyPoemLoading = true;
     state.dailyPoemDateKey = dateKey;
-    if (force || dateChanged) {
+    if (dateChanged || (force && !next)) {
       state.dailyPoem = null;
     }
     renderDailyPoem();
 
     try {
-      state.dailyPoem = await api.poem.getDaily(dateKey);
+      state.dailyPoem = await api.poem.getDaily(dateKey, next ? state.dailyPoem?.title : undefined);
+      refs.dailyPoemContent.scrollTop = 0;
     } catch (error) {
       console.error(error);
-      state.dailyPoem = { error: error.message || String(error) };
+      if (next && state.dailyPoem?.title) {
+        setToast("暂时无法换诗，请稍后重试", true);
+      } else {
+        state.dailyPoem = { error: error.message || String(error) };
+      }
     } finally {
       state.dailyPoemLoading = false;
       renderDailyPoem();
@@ -3256,6 +3265,7 @@
     refs.todayTodoTile.addEventListener("click", () => {
       showMemoList();
     });
+    refs.nextPoemButton.addEventListener("click", () => loadDailyPoem(false, true));
 
     refs.toggleScenesPanelButton.addEventListener("click", () => {
       state.scenesPanelCollapsed = !state.scenesPanelCollapsed;

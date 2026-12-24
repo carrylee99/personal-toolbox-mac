@@ -72,7 +72,7 @@ const toolboxApi = {
     onState: (callback) => subscribe("notch:state", callback)
   },
   poem: {
-    getDaily: (dateKey) => ipcRenderer.invoke("poem:getDaily", dateKey)
+    getDaily: (dateKey, previousTitle) => ipcRenderer.invoke("poem:getDaily", dateKey, previousTitle)
   },
   textDiff: {
     compare: (payload) => ipcRenderer.invoke("textDiff:compare", payload)

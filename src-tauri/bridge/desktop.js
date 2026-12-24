@@ -15,7 +15,7 @@ const pending = new Set();
 let queue = Promise.resolve();
 
 // 远端正文偶尔比目录先超时。离线内容不写入网络缓存，下一次进入仍优先请求原来源。
-function offlinePoem(dateKey) {
+function offlinePoem(dateKey, previousTitle) {
   const poems = [
     ["鹿柴", "王维", "空山不见人，但闻人语响。\n返景入深林，复照青苔上。"],
     ["登鹳雀楼", "王之涣", "白日依山尽，黄河入海流。\n欲穷千里目，更上一层楼。"],
@@ -23,7 +23,8 @@ function offlinePoem(dateKey) {
     ["春晓", "孟浩然", "春眠不觉晓，处处闻啼鸟。\n夜来风雨声，花落知多少。"]
   ];
   const day = Math.floor(Date.parse(dateKey) / 86400000);
-  const [title, author, content] = poems[Math.abs(day || 0) % poems.length];
+  const previous = poems.findIndex(([title]) => title === previousTitle);
+  const [title, author, content] = poems[(previous < 0 ? Math.abs(day || 0) : previous + 1) % poems.length];
   return { dateKey, title, author, content, offline: true };
 }
 
@@ -94,7 +95,7 @@ async function route(op, ...args) {
     case "textDiff:compare":
       return compareTextDiff(args[0]);
     case "poem:getDaily":
-      return poem.getDailyPoem(args[0]).catch(() => offlinePoem(args[0]));
+      return poem.getDailyPoem(args[0], args[1]).catch(() => offlinePoem(args[0], args[1]));
     case "memo:importNotes":
     case "memo:exportNotes":
     case "memo:saveImportSample":
