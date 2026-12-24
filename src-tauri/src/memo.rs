@@ -209,8 +209,9 @@ pub fn restore_delayed(
             .as_i64()
             .filter(|t| *t != 0)
             .or_else(|| note["createdAt"].as_i64());
-        // 按确认时的范围校验，不能把已完成、已编辑、换组或其他窗口刚移回的任务覆盖掉。
+        // 与主窗口、刘海的延期条件一致，截止时间尚未到达的任务不允许被批量移回并重置更新时间。
         if note["completed"] == true
+            || note["dueAt"].as_i64().is_some_and(|due| due > now)
             || !updated.is_some_and(|t| t > 0 && t <= now - delay_ms)
             || note["updatedAt"] != target["updatedAt"]
             || note["groupId"] != target["groupId"]
