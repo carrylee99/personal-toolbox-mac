@@ -67,6 +67,7 @@ fn settings(app: &AppHandle, store: &mut Store, op: &str, args: &Value) -> Reply
             next["notch"]["hoverDelayMs"] = a.clone();
         }
         "config:setMemoSettings" if a.is_object() && a["feishu"].is_object() => {
+            memo::delay_window(&a["autoDelay"])?;
             next["memo"] = a.clone();
             for key in ["lastPushedDate", "lastPushedTimes"] {
                 next["memo"]["feishu"][key] = store.config["memo"]["feishu"][key].clone();
@@ -166,6 +167,9 @@ fn settings(app: &AppHandle, store: &mut Store, op: &str, args: &Value) -> Reply
     }
     if notch_changed || memo_changed || quota_changed {
         windows::configure(app, &next)?;
+    }
+    if next["memo"]["autoDelay"] != previous["memo"]["autoDelay"] {
+        let _ = app.emit_to("notch", "memo:changed", ());
     }
     let _ = app.emit_to("main", "config:changed", &next);
     let _ = app.emit_to("quick", "config:changed", public_config(&next));

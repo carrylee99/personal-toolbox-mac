@@ -1,6 +1,7 @@
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
+const { autoDelay, validDelayDays } = require("../../src/memo-utils.js");
 
 const LEGACY_APP_SUPPORT_NAME = "个人工具箱";
 const LEGACY_DEFAULT_VAULT_PATH = path.join(os.homedir(), "Documents");
@@ -15,6 +16,7 @@ const VALID_THEMES = new Set(["dark", "natural", "classic"]);
 const DEFAULT_THEME = "dark";
 const VALID_FEISHU_PUSH_SCOPES = new Set(["all_pending", "today_created_pending"]);
 const DEFAULT_MEMO_SETTINGS = {
+  autoDelay: autoDelay(),
   quickMemoEnterToSave: true,
   quickMemoDateSeparator: "---",
   quickMemoGroupSeparator: "#",
@@ -138,6 +140,7 @@ class ConfigStore {
   normalizeMemoSettings(settings) {
     const memoSettings = settings || {};
     return {
+      autoDelay: autoDelay(memoSettings.autoDelay),
       quickMemoEnterToSave: Object.prototype.hasOwnProperty.call(memoSettings, "quickMemoEnterToSave")
         ? memoSettings.quickMemoEnterToSave !== false
         : DEFAULT_MEMO_SETTINGS.quickMemoEnterToSave,
@@ -280,6 +283,13 @@ class ConfigStore {
     const currentMemo = this.normalizeMemoSettings(config.memo);
     const patch = settings || {};
     const nextMemo = Object.assign({}, currentMemo);
+    if (Object.prototype.hasOwnProperty.call(patch, "autoDelay")) {
+      const rule = { ...currentMemo.autoDelay, ...patch.autoDelay };
+      if (typeof rule.enabled !== "boolean" || !validDelayDays(rule.days)) {
+        throw new Error("自动延期天数必须是正整数");
+      }
+      nextMemo.autoDelay = rule;
+    }
     if (Object.prototype.hasOwnProperty.call(patch, "quickMemoEnterToSave")) {
       nextMemo.quickMemoEnterToSave = patch.quickMemoEnterToSave !== false;
     }
