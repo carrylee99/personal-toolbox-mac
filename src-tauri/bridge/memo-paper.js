@@ -336,7 +336,7 @@ window.createMemoPaper = function ({
     updateActions();
     try {
       if (bulk && !await confirmDialog("移回待办",
-        `将当前列表中的 ${targets.length} 条延期任务移回待办？截止时间和提醒记录保持不变，延期从现在重新计算 7 天。`,
+        `将当前列表中的 ${targets.length} 条延期任务移回待办？截止时间和提醒记录保持不变，延期从现在重新计算 ${window.memoUtils.autoDelay(state.config.memo.autoDelay).days} 天。`,
         { confirmText: "移回待办" })) return;
       if (targets.some(note => drafts.has(note.id))) {
         setToast("请先保存正在编辑的备忘", true);

@@ -261,7 +261,7 @@ async function checkFeishuAutoPush() {
     }
     const result = await pushMemoTodosToFeishu("auto");
     if (!result.skipped) {
-      await configStore.setMemoSettings({ feishu: { lastPushedDate: today, lastPushedTimes: pushedTimes.concat(currentTime) } });
+      await queueMemoOperation(() => configStore.setMemoSettings({ feishu: { lastPushedDate: today, lastPushedTimes: pushedTimes.concat(currentTime) } }));
     }
   } catch (error) {
     console.error("Failed to auto push memo todos to Feishu", error);
@@ -580,8 +580,9 @@ function registerIpcHandlers() {
     return Object.assign({}, config, { configPath: configStore.configPath });
   });
   ipcMain.handle("config:setMemoSettings", async (_event, settings) => {
-    const config = await configStore.setMemoSettings(settings);
+    const config = await queueMemoOperation(() => configStore.setMemoSettings(settings));
     notifyConfigChanged(config);
+    if (settings?.autoDelay) notchController?.notifyChanged();
     checkMemoDeadlineNotifications();
     return Object.assign({}, config, { configPath: configStore.configPath });
   });
@@ -657,7 +658,10 @@ function registerIpcHandlers() {
   ipcMain.handle("smoke:selectScene", (_event, sceneId) => smokeStore.selectScene(sceneId));
   ipcMain.handle("smoke:selectCase", (_event, caseId) => smokeStore.selectCase(caseId));
 
-  ipcMain.handle("memo:listData", () => queueMemoOperation(() => memoStore.listData()));
+  ipcMain.handle("memo:listData", () => queueMemoOperation(async () => {
+    const data = await memoStore.listData();
+    return { ...data, autoDelay: (await configStore.readConfig()).memo.autoDelay };
+  }));
   for (const method of ["saveGroup", "moveGroup", "deleteGroup"]) {
     ipcMain.handle("memo:" + method, async (_event, ...args) => {
       const result = await queueMemoOperation(() => memoStore[method](...args));

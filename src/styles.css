@@ -1883,6 +1883,44 @@ button.dashboard-tile:focus {
   padding: 18px;
 }
 
+.delay-setting-head, .delay-setting-days {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.delay-setting-head { justify-content: space-between; font-size: 15px; }
+.delay-setting-head strong { font-weight: 550; }
+.delay-setting-head label { cursor: pointer; }
+.delay-setting-days { flex-wrap: wrap; font-size: 13px; }
+#autoDelayDays { width: 82px; text-align: center; font-variant-numeric: tabular-nums; }
+#autoDelayDays:disabled { opacity: .55; }
+#autoDelayHint { margin: 0; }
+
+#autoDelayEnabled {
+  appearance: none;
+  cursor: pointer;
+  margin: 0;
+  width: 34px;
+  height: 20px;
+  min-height: 0;
+  padding: 3px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--line-strong);
+}
+#autoDelayEnabled::after {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: white;
+}
+#autoDelayEnabled:checked { background: var(--accent-strong); }
+#autoDelayEnabled:checked::after { transform: translateX(14px); }
+#autoDelayEnabled:focus-visible { outline: 2px solid var(--sky); outline-offset: 3px; }
+
 .setting-block-head {
   display: grid;
   gap: 4px;

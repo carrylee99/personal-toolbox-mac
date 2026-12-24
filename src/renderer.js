@@ -274,6 +274,9 @@
     quickMemoDateSeparatorStatus: $("quickMemoDateSeparatorStatus"),
     saveQuickMemoDateSeparatorButton: $("saveQuickMemoDateSeparatorButton"),
     resetQuickMemoDateSeparatorButton: $("resetQuickMemoDateSeparatorButton"),
+    autoDelayEnabled: $("autoDelayEnabled"),
+    autoDelayDays: $("autoDelayDays"),
+    autoDelayHint: $("autoDelayHint"),
     deadlineNotifyEnabledInput: $("deadlineNotifyEnabledInput"),
     deadlineNotifyMacosInput: $("deadlineNotifyMacosInput"),
     deadlineNotifyFeishuInput: $("deadlineNotifyFeishuInput"),
@@ -2212,7 +2215,7 @@
   }
 
   function isMemoDelayed(note) {
-    return window.memoUtils.isDelayed(note);
+    return window.memoUtils.isDelayed(note, Date.now(), state.config?.memo?.autoDelay);
   }
 
   function openMemoDrawer(noteId) {
@@ -2329,7 +2332,9 @@
   function renderMemoShell() {
     refs.memoListView.classList.add("is-active");
     refs.memoSearchLabel.hidden = false;
-    memoGroupBar.update({ groups: state.memoGroups, notes: window.memoUtils.pendingNotes(state.memoNotes), selected: state.memoGroupId });
+    const rule = window.memoUtils.autoDelay(state.config?.memo?.autoDelay);
+    if (!rule.enabled && state.memoSubTab === "delayed") setMemoSubTab("all");
+    memoGroupBar.update({ groups: state.memoGroups, notes: window.memoUtils.pendingNotes(state.memoNotes, Date.now(), rule), selected: state.memoGroupId });
     const grouped = state.memoNotes.filter((note) => window.memoGroups.matches(note, state.memoGroupId));
     const todo = grouped.filter((note) => !note.completed).length;
     const delayed = grouped.filter(isMemoDelayed).length;
@@ -2338,6 +2343,7 @@
     refs.memoInput.placeholder = groupName ? "添加到「" + groupName + "」" : "新建备忘标题";
     refs.memoDelayedCount.textContent = String(delayed);
     refs.memoSubTabs.forEach((button) => {
+      button.hidden = !rule.enabled && button.dataset.memoTab === "delayed";
       const isActive = button.dataset.memoTab === state.memoSubTab;
       button.classList.toggle("is-active", isActive);
       button.setAttribute("aria-selected", String(isActive));
@@ -2756,6 +2762,7 @@
     refs.themeSelect.value = normalizeTheme(state.config.theme);
     refs.openAtLoginInput.checked = state.config.openAtLogin === true;
     const memoSettings = normalizeMemoSettings(state.config.memo);
+    renderAutoDelay();
     refs.quickMemoEnterToSaveInput.checked = memoSettings.quickMemoEnterToSave;
     refs.quickMemoDateSeparatorInput.value = memoSettings.quickMemoDateSeparator;
     $("quickMemoGroupSeparatorInput").value = state.config.memo.quickMemoGroupSeparator || "#";
@@ -2907,6 +2914,39 @@
       input.disabled = false;
       refs.saveNotchHoverDelayButton.disabled = false;
     }
+  }
+
+  function renderAutoDelay() {
+    const rule = window.memoUtils.autoDelay(state.config?.memo?.autoDelay);
+    refs.autoDelayEnabled.checked = rule.enabled;
+    refs.autoDelayDays.value = rule.days;
+    refs.autoDelayDays.disabled = !rule.enabled;
+    refs.autoDelayHint.textContent = rule.enabled
+      ? "按最后更新时间计算，与截止时间无关。修改后自动保存。"
+      : "已关闭，所有未完成任务都会显示在待办中。重新开启后按原更新时间计算。";
+  }
+
+  let delayRevision = 0;
+  async function saveAutoDelay() {
+    const days = refs.autoDelayDays.valueAsNumber;
+    if (!window.memoUtils.validDelayDays(days)) {
+      renderAutoDelay();
+      setToast("请输入大于 0 的整数天数", true);
+      return;
+    }
+    // 配置写入已串行化。失焦保存天数紧接着切换开关时，只有最后一次操作更新控件。
+    const revision = ++delayRevision;
+    const autoDelay = { enabled: refs.autoDelayEnabled.checked, days };
+    refs.autoDelayDays.disabled = !autoDelay.enabled;
+    refs.autoDelayHint.textContent = "保存中…";
+    try {
+      state.config = await api.config.setMemoSettings({ autoDelay });
+    } catch (error) {
+      if (revision === delayRevision) setToast("自动延期保存失败：" + error.message, true);
+    }
+    if (revision !== delayRevision) return;
+    renderAutoDelay();
+    renderMemo();
   }
 
   async function saveMemoSettingsFromSettings() {
@@ -3388,6 +3428,14 @@
         setToast("备忘录设置保存失败：" + error.message, true);
       }
     });
+    refs.autoDelayEnabled.addEventListener("change", saveAutoDelay);
+    refs.autoDelayDays.addEventListener("change", saveAutoDelay);
+    refs.autoDelayDays.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        refs.autoDelayDays.blur();
+      }
+    });
     [refs.deadlineNotifyEnabledInput, refs.deadlineNotifyMacosInput, refs.deadlineNotifyFeishuInput].forEach((input) => {
       input.addEventListener("change", async () => {
         try {
@@ -3572,7 +3620,10 @@
   const moduleSettings = features?.mountModules(() => state.config, applyModules, setToast);
   bindEvents();
   timers.set("memo-boundary", window.setInterval(() => {
-    if (state.activeModule === "memo" && !state.memoDrawerOpen) renderMemoListView();
+    if (state.activeModule === "memo" && !state.memoDrawerOpen) {
+      renderMemoShell();
+      renderMemoListView();
+    }
   }, 30000));
   reloadAll().then(() => api.memo.ready()).catch((error) => {
     console.error(error);

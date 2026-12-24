@@ -160,8 +160,19 @@ pub fn edit(data: &mut Value, op: &str, args: &Value) -> Reply {
     Ok(saved)
 }
 
-// 与 memo-utils.js 的延期边界保持一致。未设置更新时间的历史任务使用创建时间。
-const DELAY_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+// 与 memo-utils.js 的完整天数和 JS 安全整数范围保持一致。旧配置默认开启 7 天。
+pub fn delay_window(rule: &Value) -> Result<Option<i64>, String> {
+    const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+    if rule.is_null() {
+        return Ok(Some(7 * DAY_MS));
+    }
+    let enabled = rule["enabled"].as_bool().ok_or("自动延期开关无效")?;
+    let days = rule["days"]
+        .as_i64()
+        .filter(|days| (1..=9_007_199_254_740_991 / DAY_MS).contains(days))
+        .ok_or("自动延期天数必须是正整数")?;
+    Ok(enabled.then_some(days * DAY_MS))
+}
 
 pub struct Restore {
     started: Instant,
@@ -169,7 +180,13 @@ pub struct Restore {
     restored_at: i64,
 }
 
-pub fn restore_delayed(data: &mut Value, selection: &Value) -> Result<Restore, String> {
+pub fn restore_delayed(
+    data: &mut Value,
+    selection: &Value,
+    rule: &Value,
+) -> Result<Restore, String> {
+    // 打开确认框后可能已更改设置，在写入备忘的同一把锁内重新校验。
+    let delay_ms = delay_window(rule)?.ok_or("自动延期已关闭")?;
     let now = chrono::Local::now().timestamp_millis();
     let targets = selection
         .as_array()
@@ -194,7 +211,7 @@ pub fn restore_delayed(data: &mut Value, selection: &Value) -> Result<Restore, S
             .or_else(|| note["createdAt"].as_i64());
         // 按确认时的范围校验，不能把已完成、已编辑、换组或其他窗口刚移回的任务覆盖掉。
         if note["completed"] == true
-            || !updated.is_some_and(|t| t > 0 && t <= now - DELAY_MS)
+            || !updated.is_some_and(|t| t > 0 && t <= now - delay_ms)
             || note["updatedAt"] != target["updatedAt"]
             || note["groupId"] != target["groupId"]
             || previous

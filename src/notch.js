@@ -15,6 +15,7 @@
   const errorBox = document.getElementById("notchError");
   const close = document.getElementById("notchClose");
   let notes = [];
+  let autoDelay;
   let groups = [];
   let selectedGroup = localStorage.getItem("personalToolbox.notchGroupId") ?? "all";
   const groupBar = window.memoGroups.createBar(document.getElementById("notchGroups"), {
@@ -97,7 +98,7 @@
       if (selectedDate === today) selectedDate = nextToday;
       today = nextToday;
     }
-    const ordinary = window.memoUtils.pendingNotes(notes);
+    const ordinary = window.memoUtils.pendingNotes(notes, Date.now(), autoDelay);
     groupBar.update({ groups, notes: ordinary, selected: selectedGroup });
     const allPending = ordinary.filter((note) => window.memoGroups.matches(note, selectedGroup));
     renderCalendar(allPending);
@@ -216,6 +217,7 @@
       const loaded = await api.memo.listData();
       if (id === refreshId) {
         notes = loaded.notes;
+        autoDelay = loaded.autoDelay;
         groups = loaded.groups;
         if (selectedGroup && selectedGroup !== "all" && !groups.some((group) => group.id === selectedGroup)) selectedGroup = "all";
         render();
@@ -275,7 +277,7 @@
     if (event.key === "Escape") { event.preventDefault(); api.notch.collapse(); }
   });
   api.memo.onChanged(() => { if (expanded) refresh(); });
-  // 使用相同时间窗口，保持跨过七天延期边界时主列表与刘海一致。
+  // 与主列表使用同一条规则，展开期间也重新检查延期边界。
   setInterval(() => expanded && render(), 30000);
   refresh();
   api.notch.ready();

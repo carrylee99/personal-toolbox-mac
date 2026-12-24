@@ -167,7 +167,8 @@ impl Store {
         let result = match op {
             "memo:restoreDelayed" => {
                 // 一批任务共用一次互斥读改写，整批落盘成功后才开放撤销。
-                let batch = memo::restore_delayed(&mut data, &args[0])?;
+                let batch =
+                    memo::restore_delayed(&mut data, &args[0], &self.config["memo"]["autoDelay"])?;
                 self.save_notes(&data)?;
                 let token = uuid::Uuid::new_v4().to_string();
                 self.restores.insert(token.clone(), batch);
@@ -181,7 +182,12 @@ impl Store {
                 self.restores.remove(token);
                 return Ok(Value::Null);
             }
-            "memo:listData" => return Ok(memo::ordered(&data)),
+            "memo:listData" => {
+                // 仅将分类规则随快照交给刘海，不暴露提醒凭据或写入备忘文件。
+                let mut result = memo::ordered(&data);
+                result["autoDelay"] = self.config["memo"]["autoDelay"].clone();
+                return Ok(result);
+            }
             "memo:listNotes" => return Ok(memo::ordered(&data)["notes"].take()),
             "memo:snapshot" => return Ok(data),
             "memo:replace" => {
