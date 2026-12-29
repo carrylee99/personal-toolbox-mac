@@ -22,7 +22,9 @@ document.addEventListener("mousedown", event => {
   if (event.button !== 0 || event.target.closest("button,input,textarea,a,select,[contenteditable]")) {
     return;
   }
-  if (event.target.closest(".app-sidebar,.module-head,.panel-head,.quick-shell")) {
+  if (event.target.closest(".quick-shell")) {
+    call("quickMemo:drag").catch(error => console.error("极速备忘拖动失败", error));
+  } else if (event.target.closest(".app-sidebar,.module-head,.panel-head")) {
     window.__TAURI__.window.getCurrentWindow().startDragging();
   }
 });

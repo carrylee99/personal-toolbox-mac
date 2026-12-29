@@ -45,6 +45,7 @@ extern "C" {
     fn tm_quota();
     fn tm_quota_view(quota: bool);
     fn tm_close();
+    fn tm_drag_quick();
     fn tm_configure(enabled: bool, delay: u32, memo: bool, quota: bool);
 }
 
@@ -310,8 +311,6 @@ fn floating(app: &AppHandle, quick: bool) -> Result<(), String> {
         .map_err(err)?;
     if quick {
         attach(&window, true)?;
-        window.show().map_err(err)?;
-        window.set_focus().map_err(err)?;
     }
     Ok(())
 }
@@ -324,11 +323,29 @@ pub fn attach(win: &tauri::WebviewWindow, quick: bool) -> Result<(), String> {
     .map_err(err)
 }
 
+pub fn drag_quick(app: &AppHandle) -> Result<(), String> {
+    app.run_on_main_thread(|| unsafe { tm_drag_quick() })
+        .map_err(err)
+}
+
+// 只响应原生面板失焦，隐藏的 Tauri 宿主不参与焦点判断。
+#[no_mangle]
+extern "C" fn tm_quick_blur() {
+    if let Some(app) = APP.get() {
+        let state = app.state::<Mutex<Store>>();
+        if state.try_lock().is_ok_and(|store| !store.saving) {
+            if let Some(window) = app.get_webview_window("quick") {
+                let _ = window.destroy();
+            }
+        }
+    }
+}
+
 pub fn quick(app: &AppHandle, context: Value) -> Result<(), String> {
     static OPEN: Mutex<()> = Mutex::new(());
     let _creating = OPEN.lock().map_err(err)?;
     if let Some(w) = app.get_webview_window("quick") {
-        w.set_focus().map_err(err)?;
+        attach(&w, true)?;
         return w.emit("quickMemo:focus", ()).map_err(err);
     }
     {

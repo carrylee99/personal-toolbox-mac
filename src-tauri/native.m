@@ -304,6 +304,78 @@ void tm_close(void) {
     closePanel(NO);
 }
 
+// 极速备忘必须在其他应用的全屏空间接收键盘，不能激活主窗口所在的桌面。
+// Tauri 仍拥有隐藏的宿主窗口，面板只在本次编辑期间托管 WKWebView。
+extern void tm_quick_blur(void);
+@interface TrueMemoryQuickPanel : NSPanel
+@end
+@implementation TrueMemoryQuickPanel
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (void)resignKeyWindow {
+    [super resignKeyWindow];
+    // 切换输入法、日期选择器或立即再次唤起时，等 AppKit 完成本轮焦点转移。
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.visible && !self.isKeyWindow && NSApp.keyWindow.parentWindow!=self) {
+            tm_quick_blur();
+        }
+    });
+}
+@end
+
+static TrueMemoryQuickPanel *quickPanel;
+void tm_drag_quick(void) {
+    // WebView 已移动到面板，拖动隐藏的宿主窗口不会移动可见内容。
+    NSEvent *event=NSApp.currentEvent;
+    if (event.window==quickPanel && event.type==NSEventTypeLeftMouseDown) {
+        [quickPanel performWindowDragWithEvent:event];
+    }
+}
+
+static void presentQuick(NSWindow *owner, NSView *input) {
+    if (!quickPanel) {
+        NSWindowStyleMask mask=NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel;
+        TrueMemoryQuickPanel *floating=[[TrueMemoryQuickPanel alloc]
+            initWithContentRect:owner.contentView.bounds styleMask:mask
+            backing:NSBackingStoreBuffered defer:NO];
+        quickPanel=floating;
+        floating.releasedWhenClosed=NO;
+        floating.hidesOnDeactivate=NO;
+        floating.floatingPanel=YES;
+        floating.collectionBehavior=owner.collectionBehavior;
+        floating.level=owner.level;
+        floating.backgroundColor=NSColor.clearColor;
+        floating.opaque=NO;
+        floating.hasShadow=YES;
+        floating.movableByWindowBackground=YES;
+        floating.animationBehavior=NSWindowAnimationBehaviorNone;
+        floating.title=@"极速备忘";
+        __weak NSView *container=input.superview;
+        [input removeFromSuperview];
+        input.frame=floating.contentView.bounds;
+        input.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+        input.hidden=NO;
+        [floating.contentView addSubview:input];
+        floating.initialFirstResponder=input;
+        // Esc、提交和外部点击最终都会销毁宿主。先归还视图，避免留下孤立的面板。
+        NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
+        __block id observer=[center addObserverForName:NSWindowWillCloseNotification object:owner
+            queue:nil usingBlock:^(NSNotification * __unused note) {
+                [NSNotificationCenter.defaultCenter removeObserver:observer];
+                observer=nil;
+                [floating orderOut:nil];
+                [input removeFromSuperview];
+                [container addSubview:input];
+                if (quickPanel==floating) quickPanel=nil;
+            }];
+    }
+    NSRect area=(pointerScreen() ?: NSScreen.mainScreen).visibleFrame;
+    NSSize size=quickPanel.frame.size;
+    [quickPanel setFrameOrigin:NSMakePoint(round(NSMidX(area)-size.width/2),round(NSMidY(area)-size.height/2))];
+    [quickPanel orderFrontRegardless];
+    [quickPanel makeKeyAndOrderFront:nil];
+    [quickPanel makeFirstResponder:input];
+}
+
 void tm_attach(void *raw, void *webview, bool quick) {
     NSWindow *window=(__bridge NSWindow *)raw;
     window.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces |
@@ -314,13 +386,7 @@ void tm_attach(void *raw, void *webview, bool quick) {
     window.backgroundColor=NSColor.clearColor;
     window.opaque=NO;
     if (quick) {
-        // WKWebView 可能先于无边框窗口加载，明确指定键盘接收者。
-        NSView *inputView=(__bridge NSView *)webview;
-        [window setInitialFirstResponder:inputView];
-        [window makeFirstResponder:inputView];
-        NSScreen *screen=pointerScreen() ?: NSScreen.mainScreen;
-        NSRect area=screen.visibleFrame;
-        [window setFrameOrigin:NSMakePoint(round(NSMidX(area)-260),round(NSMidY(area)-95))];
+        presentQuick(window, (__bridge NSView *)webview);
         return;
     }
     NSView *content=(__bridge NSView *)webview;
