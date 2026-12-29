@@ -439,83 +439,155 @@ window.createMemoPaper = function ({
   }
   new ResizeObserver(sizeTitle).observe($("paperEditor"));
 
+  let composing = null;
+  let closing = false;
   function indicate() {
     updateActions();
     const draft = drafts.get(current);
+    const typing = composing || (document.activeElement === title && !title.value.trim());
     status.hidden = !current;
     status.classList.toggle("failed", !!draft?.error);
-    status.classList.toggle("saved", !draft);
+    status.classList.toggle("saved", !draft && !typing);
     status.disabled = !draft?.error;
-    status.textContent = draft?.error ? "保存失败，重试" : draft?.waitForBlur ? "编辑中" : draft ? "保存中…" : "已保存";
+    status.textContent = draft?.error ? "保存失败，重试" : typing ? "编辑中" : draft ? "保存中…" : "已保存";
     status.title = draft?.error || "";
   }
 
-  // 一条备忘只允许一个在途写入。新输入合并到下一次局部更新，不能用旧快照回写其他字段。
   function change(field, value, immediate = false) {
+    if (!current) return;
     const id = current;
-    if (!id) return;
     const draft = drafts.get(id) || { patch: {} };
     drafts.set(id, draft);
     draft.patch[field] = value;
     draft.error = "";
     clearTimeout(draft.timer);
-    // 编辑延期任务会使它立刻回到待办，修改搜索命中词也会让当前行消失。
-    // 这两种视图沿用失焦提交，避免用户输入中途跳到另一条备忘。
-    draft.waitForBlur = !immediate && (state.memoSubTab === "delayed" || !!state.memoSearch.trim());
-    if (!draft.waitForBlur) draft.timer = setTimeout(() => flush(id), immediate ? 0 : 380);
+    draft.timer = setTimeout(() => flush(id), immediate ? 0 : 380);
     indicate();
   }
-  async function flush(id) {
+
+  // 同一条只允许一个在途写入。切换和关闭复用同一个 Promise，等后续输入也写完。
+  function flush(id) {
     const draft = drafts.get(id);
-    if (!draft || draft.saving) return;
+    if (!draft) return;
     clearTimeout(draft.timer);
-    const patch = draft.patch;
-    draft.waitForBlur = false;
-    draft.saving = patch;
-    draft.patch = {};
+    if (!draft.running) draft.running = save(id, draft);
+    return draft.running;
+  }
+  async function save(id, draft) {
     draft.error = "";
     indicate();
-    try {
-      if (patch.title !== undefined && !patch.title.trim()) throw new Error("标题不能为空");
-      await api.memo.updateNote(id, patch);
-      await loadMemo();
-    } catch (error) {
-      draft.patch = { ...patch, ...draft.patch };
-      draft.error = error.message;
-      setToast("备忘未保存：" + error.message, true);
-    } finally {
-      draft.saving = null;
+    while (Object.keys(draft.patch).length) {
+      const patch = draft.patch;
+      draft.saving = patch;
+      draft.patch = {};
+      try {
+        const saved = await api.memo.updateNote(id, patch);
+        // 写入已确认，即使重新读取列表失败，也不能用旧值覆盖编辑器或重放写入。
+        const note = getMemoNoteById(id);
+        if (note) {
+          for (const key of Object.keys(patch)) note[key] = saved[key];
+          note.updatedAt = saved.updatedAt;
+          note.content = saved.content;
+        }
+      } catch (error) {
+        draft.patch = { ...patch, ...draft.patch };
+        draft.error = error.message;
+        setToast("备忘未保存：" + error.message, true);
+        break;
+      } finally {
+        draft.saving = null;
+      }
+      try {
+        await loadMemo();
+      } catch (error) {
+        setToast("备忘已保存，刷新列表失败：" + error.message, true);
+      }
     }
-    if (!draft.error && Object.keys(draft.patch).length) return flush(id);
+    draft.running = null;
+    clearTimeout(draft.timer);
     if (!draft.error) drafts.delete(id);
     renderMemo();
+    indicate();
   }
   status.onclick = () => flush(current);
+
+  // WebKit 确认候选词时最后一次 input 仍可能标为组合中，必须显式监听 compositionend。
+  // 记录已收取的值，兼容随后又触发普通 input 的输入法，失焦时再对照一次。
+  function bindEditor(input, field) {
+    let captured;
+    function capture() {
+      if (captured === input.value) {
+        indicate();
+        return;
+      }
+      if (input === title && !input.value.trim()) {
+        indicate();
+        return;
+      }
+      captured = input.value;
+      change(field, captured);
+    }
+    input.onfocus = () => { captured = input.value; };
+    input.addEventListener("compositionstart", () => {
+      composing = input;
+      indicate();
+    });
+    input.addEventListener("compositionend", () => {
+      if (composing !== input) return;
+      composing = null;
+      capture();
+      indicate();
+    });
+    input.oninput = event => {
+      if (input === title) sizeTitle();
+      if (!event.isComposing && composing !== input) capture();
+    };
+    input.onblur = () => {
+      if (composing === input) composing = null;
+      // 清空标题只是一种编辑中间态。离开时还原最后有效标题，详情仍可独立保存。
+      if (input === title && !title.value.trim()) {
+        title.value = captured;
+        sizeTitle();
+        setToast("标题不能为空，已保留原标题", true);
+      }
+      capture();
+      if (input === detail) {
+        const scroll = detail.scrollTop;
+        preview();
+        read.scrollTop = scroll;
+      }
+      flush(current);
+      indicate();
+    };
+  }
+  bindEditor(title, "title");
+  bindEditor(detail, "detail");
   window.addEventListener("blur", () => {
-    if (drafts.has(current) && !drafts.get(current).error) flush(current);
+    if (!drafts.get(current)?.error) flush(current);
   });
-  title.oninput = event => {
-    sizeTitle();
-    if (!event.isComposing) change("title", title.value);
-  };
+  // Tauri 会等待回调返回后才销毁窗口。写入失败或仍有输入时留在原窗口供重试。
+  window.__TAURI__.window.getCurrentWindow().onCloseRequested(async event => {
+    if (closing) return event.preventDefault();
+    closing = true;
+    try {
+      if (paper.contains(document.activeElement)) document.activeElement.blur();
+      await Promise.all(Array.from(drafts.keys(), flush));
+      if (drafts.size || composing) {
+        event.preventDefault();
+        setToast("仍有备忘未保存，请重试后再关闭", true);
+      }
+    } catch (error) {
+      event.preventDefault();
+      setToast("关闭前保存失败：" + error.message, true);
+    } finally {
+      closing = false;
+    }
+  });
   title.onkeydown = event => {
     if (event.key === "Enter" && !event.isComposing) {
       event.preventDefault();
       editText();
     }
-  };
-  detail.oninput = event => {
-    if (!event.isComposing) change("detail", detail.value);
-  };
-  // WebKit 在中文输入确认时可能只发 compositionend。
-  title.oncompositionend = () => change("title", title.value);
-  detail.oncompositionend = () => change("detail", detail.value);
-  title.onblur = () => flush(current);
-  detail.onblur = () => {
-    const scroll = detail.scrollTop;
-    preview();
-    read.scrollTop = scroll;
-    flush(current);
   };
   detail.onkeydown = event => {
     if (event.key === "Escape" && !event.isComposing) detail.blur();
@@ -556,6 +628,10 @@ window.createMemoPaper = function ({
       button.disabled = true;
       try {
         await action(note);
+        if (id === "paperDelete" && !getMemoNoteById(note.id)) {
+          clearTimeout(drafts.get(note.id)?.timer);
+          drafts.delete(note.id);
+        }
       } catch (error) {
         setToast("操作失败：" + error.message, true);
       } finally {
@@ -575,8 +651,13 @@ window.createMemoPaper = function ({
     filter.hidden = state.memoGroupId === "all";
     filter.textContent = (state.memoGroups.find(g => g.id === state.memoGroupId)?.name || "未分组") + " · 清除筛选";
     const rows = refs.memoList.querySelectorAll("[data-note-id]");
-    const selected = Array.from(rows).find(row => row.dataset.noteId === state.selectedMemoId) || rows[0];
-    const id = selected?.dataset.noteId || "";
+    // 自动保存可能使搜索词不再命中，或将延期任务移回待办。编辑过程中保留原编号，
+    // 直到离开编辑器或显式选择其他任务，避免把后半段输入写给下一条。
+    const match = Array.from(rows).find(row => row.dataset.noteId === state.selectedMemoId);
+    const editing = document.activeElement === title || document.activeElement === detail;
+    const pinned = !match && editing && current && current === state.selectedMemoId && getMemoNoteById(current);
+    const selected = pinned ? null : match || rows[0];
+    const id = pinned ? current : selected?.dataset.noteId || "";
     const changed = current !== id;
     if (changed) {
       // 先按原编号提交输入，再换右栏，防止来自刘海的打开事件把草稿写入下一条。

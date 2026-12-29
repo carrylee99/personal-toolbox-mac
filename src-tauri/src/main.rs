@@ -262,6 +262,7 @@ fn handle(window: tauri::WebviewWindow, op: &str, args: Value) -> Reply {
             windows::close(app)?;
             windows::quick(app, json!({"dueAt":args[0],"groupId":args[1]}))?;
         }
+        "quickMemo:drag" => windows::drag_quick(app)?,
         "quickMemo:close" => window.destroy().map_err(err)?,
         "quickMemo:getContext" => return Ok(state.lock().map_err(err)?.quick.clone()),
         "quickMemo:setSaving" => state.lock().map_err(err)?.saving = args[0] == true,
@@ -335,18 +336,13 @@ fn main() {
             services::start(handle.clone());
             Ok(())
         })
-        .on_window_event(|window, event| match event {
-            tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "notch" => {
-                api.prevent_close();
-                let _ = windows::close(window.app_handle());
-            }
-            tauri::WindowEvent::Focused(false) if window.label() == "quick" => {
-                let state = window.state::<Mutex<Store>>();
-                if state.try_lock().is_ok_and(|store| !store.saving) {
-                    let _ = window.destroy();
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "notch" {
+                    api.prevent_close();
+                    let _ = windows::close(window.app_handle());
                 }
             }
-            _ => {}
         })
         .build(tauri::generate_context!())
         .expect("记性真不好启动失败");
