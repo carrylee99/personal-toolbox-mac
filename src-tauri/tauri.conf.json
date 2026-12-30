@@ -10,7 +10,7 @@
       {"label":"main","title":"记性真不好","width":1160,"height":770,"minWidth":940,"minHeight":620,"center":true,"titleBarStyle":"Overlay","hiddenTitle":true,"visible":false}
     ],
     "security": {
-      "capabilities": [{"identifier":"desktop","windows":["main","notch","quick"],"permissions":["core:event:allow-listen","core:event:allow-unlisten","core:window:allow-start-dragging"]},
+      "capabilities": [{"identifier":"desktop","windows":["main","notch","quick","tools"],"permissions":["core:event:allow-listen","core:event:allow-unlisten","core:window:allow-start-dragging"]},
         {"identifier":"close-main","windows":["main"],"permissions":["core:window:allow-destroy"]}]
     }
   },

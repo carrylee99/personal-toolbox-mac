@@ -10,6 +10,14 @@ const require = createRequire(import.meta.url);
 await rm("web", { recursive: true, force: true });
 await mkdir("web/assets", { recursive: true });
 await cp("bridge/quota", "web/quota", { recursive: true });
+// 主窗口按需加载，浮窗使用同一套工具和样式。
+for (const file of ["tools.html", "tools-host.js", "tools-host.css", "tools-panel.css"]) {
+  await copyFile("bridge/tools/" + file, "web/" + file);
+}
+await build({
+  entryPoints: ["bridge/tools/panel.js"], outfile: "web/tools-panel.js",
+  alias: {diff: require.resolve("diff")}, bundle: true, format: "esm", platform: "browser", target: "safari15"
+});
 await mkdir("icons", { recursive: true });
 await copyFile("../assets/logo.png", "web/assets/logo.png");
 const sizes = [16, 32, 128, 256, 512];
@@ -43,8 +51,8 @@ for (const file of await readdir("../src")) {
     await copyFile("bridge/modules.css", "web/modules.css");
     await copyFile("bridge/memo-paper.css", "web/memo-paper.css");
     await copyFile("bridge/memo-paper.js", "web/memo-paper.js");
-    source = source.replace("</head>", '<link rel="stylesheet" href="./memo-paper.css" /><link rel="stylesheet" href="./modules.css" /></head>')
-      .replace('<script src="./renderer.js">', '<script src="./memo-paper.js"></script><script src="./renderer.js">');
+    source = source.replace("</head>", '<link rel="stylesheet" href="./memo-paper.css" /><link rel="stylesheet" href="./modules.css" /><link rel="stylesheet" href="./tools-host.css" /></head>')
+      .replace('<script src="./renderer.js">', '<script src="./memo-paper.js"></script><script src="./tools-host.js"></script><script src="./renderer.js">');
   }
   if (file === "index.html" || file === "notch.html") {
     const entry = file === "index.html" ? "renderer.js" : "notch.js";

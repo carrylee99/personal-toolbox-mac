@@ -1,0 +1,7 @@
+.tools-window, .tools-window body { margin:0; height:100%; background:transparent; overflow:hidden }
+#floatingTools { height:100%; box-sizing:border-box; border:1px solid var(--line-strong); border-radius:17px; overflow:hidden; background:var(--surface) }
+#toolsModule { padding:0; overflow:hidden; background:var(--surface) }
+#toolsModule #textDiffModule { display:flex; flex:1; padding:16px 20px; height:100%; overflow:auto }
+#toolsModule #textDiffModule > .module-head h2 { display:none }
+#moduleOptions [data-feature^="tool"]:not([data-feature="tools"]) .module-icon { visibility:hidden }
+#moduleOptions [data-feature^="tool"]:not([data-feature="tools"]) strong { font-size:13px }
