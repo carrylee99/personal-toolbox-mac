@@ -360,7 +360,10 @@ void tm_close(void) {
 // 极速备忘必须在其他应用的全屏空间接收键盘，不能激活主窗口所在的桌面。
 // Tauri 仍拥有隐藏的宿主窗口，面板只在本次编辑期间托管 WKWebView。
 extern void tm_quick_blur(void);
+extern void tm_tools_blur(void);
 @interface TrueMemoryQuickPanel : NSPanel
+@property BOOL tools;
+@property BOOL pinned;
 @end
 @implementation TrueMemoryQuickPanel
 - (BOOL)canBecomeKeyWindow { return YES; }
@@ -369,28 +372,36 @@ extern void tm_quick_blur(void);
     // 切换输入法、日期选择器或立即再次唤起时，等 AppKit 完成本轮焦点转移。
     dispatch_async(dispatch_get_main_queue(), ^{
         if (self.visible && !self.isKeyWindow && NSApp.keyWindow.parentWindow!=self) {
-            tm_quick_blur();
+            if (!self.tools) tm_quick_blur();
+            else if (!self.pinned) tm_tools_blur();
         }
     });
 }
 @end
 
-static TrueMemoryQuickPanel *quickPanel;
+// 两个浮窗各自持有宿主和焦点状态，固定工具箱时仍能独立唤起极速备忘。
+static TrueMemoryQuickPanel *quickPanel, *toolsPanel;
+void tm_tools_pin(bool pinned) { toolsPanel.pinned=pinned; }
+
 void tm_drag_quick(void) {
     // WebView 已移动到面板，拖动隐藏的宿主窗口不会移动可见内容。
     NSEvent *event=NSApp.currentEvent;
-    if (event.window==quickPanel && event.type==NSEventTypeLeftMouseDown) {
-        [quickPanel performWindowDragWithEvent:event];
+    if ((event.window==quickPanel || event.window==toolsPanel) && event.type==NSEventTypeLeftMouseDown) {
+        [event.window performWindowDragWithEvent:event];
     }
 }
 
-static void presentQuick(NSWindow *owner, NSView *input) {
-    if (!quickPanel) {
+static void presentQuick(NSWindow *owner, NSView *input, BOOL tools) {
+    TrueMemoryQuickPanel *target=tools ? toolsPanel : quickPanel;
+    if (!target) {
         NSWindowStyleMask mask=NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel;
         TrueMemoryQuickPanel *floating=[[TrueMemoryQuickPanel alloc]
             initWithContentRect:owner.contentView.bounds styleMask:mask
             backing:NSBackingStoreBuffered defer:NO];
-        quickPanel=floating;
+        target=floating;
+        floating.tools=tools;
+        if (tools) toolsPanel=floating;
+        else quickPanel=floating;
         floating.releasedWhenClosed=NO;
         floating.hidesOnDeactivate=NO;
         floating.floatingPanel=YES;
@@ -401,7 +412,7 @@ static void presentQuick(NSWindow *owner, NSView *input) {
         floating.hasShadow=YES;
         floating.movableByWindowBackground=YES;
         floating.animationBehavior=NSWindowAnimationBehaviorNone;
-        floating.title=@"极速备忘";
+        floating.title=tools ? @"极速工具箱" : @"极速备忘";
         __weak NSView *container=input.superview;
         [input removeFromSuperview];
         input.frame=floating.contentView.bounds;
@@ -419,17 +430,18 @@ static void presentQuick(NSWindow *owner, NSView *input) {
                 [input removeFromSuperview];
                 [container addSubview:input];
                 if (quickPanel==floating) quickPanel=nil;
+                if (toolsPanel==floating) toolsPanel=nil;
             }];
     }
     NSRect area=(pointerScreen() ?: NSScreen.mainScreen).visibleFrame;
-    NSSize size=quickPanel.frame.size;
-    [quickPanel setFrameOrigin:NSMakePoint(round(NSMidX(area)-size.width/2),round(NSMidY(area)-size.height/2))];
-    [quickPanel orderFrontRegardless];
-    [quickPanel makeKeyAndOrderFront:nil];
-    [quickPanel makeFirstResponder:input];
+    NSSize size=target.frame.size;
+    [target setFrameOrigin:NSMakePoint(round(NSMidX(area)-size.width/2),round(NSMidY(area)-size.height/2))];
+    [target orderFrontRegardless];
+    [target makeKeyAndOrderFront:nil];
+    [target makeFirstResponder:input];
 }
 
-void tm_attach(void *raw, void *webview, bool quick) {
+void tm_attach(void *raw, void *webview, uint8_t kind) {
     NSWindow *window=(__bridge NSWindow *)raw;
     window.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces |
         NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorStationary |
@@ -438,8 +450,8 @@ void tm_attach(void *raw, void *webview, bool quick) {
     window.acceptsMouseMovedEvents=YES;
     window.backgroundColor=NSColor.clearColor;
     window.opaque=NO;
-    if (quick) {
-        presentQuick(window, (__bridge NSView *)webview);
+    if (kind) {
+        presentQuick(window, (__bridge NSView *)webview, kind==2);
         return;
     }
     NSView *content=(__bridge NSView *)webview;

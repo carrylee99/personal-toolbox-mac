@@ -8,9 +8,11 @@
   },
   "dependencies": {
     "@tauri-apps/cli": "^2.0.0",
+    "decimal.js": "^10.6.0",
     "diff": "^9.0.0",
     "esbuild": "^0.25.0",
     "js-sha1": "^0.7.0",
+    "jsonc-parser": "^3.3.1",
     "path-browserify": "^1.0.1"
   }
 }

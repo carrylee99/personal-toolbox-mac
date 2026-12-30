@@ -40,7 +40,8 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 static KEYS: Mutex<Vec<(Shortcut, &'static str)>> = Mutex::new(Vec::new());
 
 extern "C" {
-    fn tm_attach(window: *mut c_void, view: *mut c_void, quick: bool);
+    fn tm_attach(window: *mut c_void, view: *mut c_void, kind: u8);
+    fn tm_tools_pin(pinned: bool);
     fn tm_toggle();
     fn tm_quota();
     fn tm_quota_view(quota: bool);
@@ -66,12 +67,12 @@ pub fn init(app: &AppHandle, config: &Value) -> Result<(), String> {
     configure(app, config)?;
     // 启动时逐个注册，系统已占用的组合不影响其他功能。
     let mut staged = config.clone();
-    staged["modules"] = json!({"memo":false,"quota":false});
+    staged["modules"] = json!({"memo":false,"quota":false,"tools":false});
     staged["notch"]["enabled"] = json!(false);
     if let Err(e) = keys(app, &staged, None, || Ok(())) {
         eprintln!("主窗口快捷键未启用 {e}");
     }
-    for module in ["memo", "notch", "quota"] {
+    for module in ["memo", "notch", "quota", "tools"] {
         if enabled(config, module) {
             let mut next = staged.clone();
             update_modules(&mut next, &json!({(module):true}))?;
@@ -96,12 +97,14 @@ fn shortcut_plan(
         ("openMain", "settings"),
         ("notch", "notch"),
         ("quota", "quota"),
+        ("tools", "tools"),
     ] {
         if !enabled(config, module) || (name == "quota" && value[name].is_null()) {
             continue;
         }
         // 切换开关时不重试启动时已冲突的无关组合，避免它阻止用户停用其他功能。
-        if previous.is_some_and(|prev| enabled(prev, module))
+        if previous
+            .is_some_and(|prev| enabled(prev, module) && prev["shortcuts"][name] == value[name])
             && !old.iter().any(|(_, id)| *id == name)
         {
             continue;
@@ -180,6 +183,7 @@ pub fn trigger(app: &AppHandle, key: Shortcut, local: bool) -> Result<(), String
         *last = Some((key, local, Instant::now()));
     }
     match action {
+        Some("tools") => toggle_tools(app),
         Some("quickMemo") => quick(app, json!({"dueAt":null,"groupId":""})),
         Some("openMain") => main_window(app, true),
         Some("notch") => toggle(app),
@@ -271,7 +275,7 @@ extern "C" fn tm_request_panel() {
         }
         let handle = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            if let Err(e) = floating(&handle, false) {
+            if let Err(e) = floating(&handle, "notch") {
                 eprintln!("刘海初始化失败 {e}");
                 let _ = close(&handle);
             }
@@ -286,18 +290,42 @@ extern "C" fn tm_release_panel() {
     }
 }
 
-fn floating(app: &AppHandle, quick: bool) -> Result<(), String> {
-    let (label, page, width, height) = if quick {
-        ("quick", "quick-memo.html", 520., 190.)
-    } else {
-        ("notch", "notch.html", 480., 284.)
+fn toggle_tools(app: &AppHandle) -> Result<(), String> {
+    static OPEN: Mutex<()> = Mutex::new(());
+    let _creating = OPEN.lock().map_err(err)?;
+    if let Some(window) = app.get_webview_window("tools") {
+        return window.destroy().map_err(err);
+    }
+    if !enabled(
+        &app.state::<Mutex<Store>>().lock().map_err(err)?.config,
+        "tools",
+    ) {
+        return Err("开发工具已关闭".into());
+    }
+    floating(app, "tools")
+}
+
+pub fn pin_tools(app: &AppHandle, pinned: bool) -> Result<(), String> {
+    app.run_on_main_thread(move || unsafe { tm_tools_pin(pinned) })
+        .map_err(err)
+}
+
+#[no_mangle]
+extern "C" fn tm_tools_blur() {
+    if let Some(window) = APP.get().and_then(|app| app.get_webview_window("tools")) {
+        let _ = window.destroy();
+    }
+}
+
+fn floating(app: &AppHandle, label: &str) -> Result<(), String> {
+    let (title, page, width, height) = match label {
+        "quick" => ("极速备忘", "quick-memo.html", 520., 190.),
+        "tools" => ("极速工具箱", "tools.html", 870., 512.),
+        _ => ("刘海待办", "notch.html", 480., 284.),
     };
+    let quick = label != "notch";
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
-        .title(if quick {
-            "极速备忘"
-        } else {
-            "刘海待办"
-        })
+        .title(title)
         .visible(false)
         .focused(false)
         .accept_first_mouse(true)
@@ -317,8 +345,13 @@ fn floating(app: &AppHandle, quick: bool) -> Result<(), String> {
 
 pub fn attach(win: &tauri::WebviewWindow, quick: bool) -> Result<(), String> {
     // with_webview 保证指针仅在主线程、窗口存活时使用。
+    let kind = if win.label() == "tools" {
+        2
+    } else {
+        u8::from(quick)
+    };
     win.with_webview(move |webview| unsafe {
-        tm_attach(webview.ns_window(), webview.inner(), quick);
+        tm_attach(webview.ns_window(), webview.inner(), kind);
     })
     .map_err(err)
 }
@@ -357,7 +390,7 @@ pub fn quick(app: &AppHandle, context: Value) -> Result<(), String> {
         store.quick = context;
         store.saving = false;
     }
-    floating(app, true)
+    floating(app, "quick")
 }
 
 pub fn quota_available() -> bool {

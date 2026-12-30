@@ -18,7 +18,18 @@ fn string(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
 }
 
-const MODULES: [&str; 5] = ["dashboard", "memo", "quota", "textDiff", "smoke"];
+const MODULES: [&str; 10] = [
+    "dashboard",
+    "memo",
+    "quota",
+    "tools",
+    "toolJson",
+    "toolTime",
+    "toolJwt",
+    "toolCalc",
+    "textDiff",
+    "smoke",
+];
 
 // 旧版没有 modules 字段。刘海始终使用原来的配置，避免两个入口互相覆盖。
 fn enabled(config: &Value, name: &str) -> bool {
@@ -129,17 +140,12 @@ fn settings(app: &AppHandle, store: &mut Store, op: &str, args: &Value) -> Reply
     let switched = |name: &str| enabled(&next, name) != enabled(&store.config, name);
     let memo_changed = switched("memo");
     let quota_changed = switched("quota");
-    let shortcuts_changed = memo_changed || quota_changed || switched("notch");
+    let shortcuts_changed = memo_changed || quota_changed || switched("notch") || switched("tools");
     if memo_changed && !enabled(&next, "memo") && app.get_webview_window("quick").is_some() {
         return Err("请先完成极速备忘编辑".into());
     }
     if op == "config:setShortcuts" || shortcuts_changed {
-        windows::keys(
-            app,
-            &next,
-            shortcuts_changed.then_some(&store.config),
-            || store.save_config(&next),
-        )?;
+        windows::keys(app, &next, Some(&store.config), || store.save_config(&next))?;
     } else if let Err(e) = store.save_config(&next) {
         if op == "config:setOpenAtLogin" {
             let login = app.autolaunch();
@@ -173,7 +179,19 @@ fn settings(app: &AppHandle, store: &mut Store, op: &str, args: &Value) -> Reply
     }
     let _ = app.emit_to("main", "config:changed", &next);
     let _ = app.emit_to("quick", "config:changed", public_config(&next));
+    if !enabled(&next, "tools") {
+        if let Some(w) = app.get_webview_window("tools") {
+            let _ = w.destroy();
+        }
+    } else if previous["modules"] != next["modules"] || previous["theme"] != next["theme"] {
+        let _ = app.emit_to("tools", "tools:changed", tools_config(&next));
+    }
     Ok(next)
+}
+
+// 浮窗只需要主题和工具开关，不下发备忘、推送或其他账户配置。
+fn tools_config(config: &Value) -> Value {
+    json!({"modules":config["modules"],"theme":config["theme"]})
 }
 
 fn public_config(config: &Value) -> Value {
@@ -190,7 +208,9 @@ fn handle(window: tauri::WebviewWindow, op: &str, args: Value) -> Reply {
     // 通过发起请求的真实 WebView 授权，刘海和极速备忘不能更改设置或发起推送。
     let allowed = match label {
         "main" => {
-            !op.starts_with("quickMemo:") && (!op.starts_with("notch:") || op == "notch:toggle")
+            !op.starts_with("tools:")
+                && !op.starts_with("quickMemo:")
+                && (!op.starts_with("notch:") || op == "notch:toggle")
         }
         "notch" => matches!(
             op,
@@ -205,6 +225,10 @@ fn handle(window: tauri::WebviewWindow, op: &str, args: Value) -> Reply {
                 | "memo:listData"
                 | "memo:toggleNote"
                 | "memo:listNotes"
+        ),
+        "tools" => matches!(
+            op,
+            "tools:config" | "tools:close" | "tools:drag" | "tools:pin"
         ),
         "quick" => {
             op.starts_with("quickMemo:")
@@ -262,8 +286,10 @@ fn handle(window: tauri::WebviewWindow, op: &str, args: Value) -> Reply {
             windows::close(app)?;
             windows::quick(app, json!({"dueAt":args[0],"groupId":args[1]}))?;
         }
-        "quickMemo:drag" => windows::drag_quick(app)?,
-        "quickMemo:close" => window.destroy().map_err(err)?,
+        "tools:config" => return Ok(tools_config(&state.lock().map_err(err)?.config)),
+        "tools:pin" => windows::pin_tools(app, args[0] == true)?,
+        "tools:drag" | "quickMemo:drag" => windows::drag_quick(app)?,
+        "tools:close" | "quickMemo:close" => window.destroy().map_err(err)?,
         "quickMemo:getContext" => return Ok(state.lock().map_err(err)?.quick.clone()),
         "quickMemo:setSaving" => state.lock().map_err(err)?.saving = args[0] == true,
         "poem:fetch" => return services::fetch(string(&args[0])),
@@ -321,6 +347,9 @@ fn main() {
             app.manage(lock);
             let handle = app.handle();
             let mut store = Store::open(home)?;
+            if store.config["shortcuts"]["tools"].is_null() {
+                store.config["shortcuts"]["tools"] = json!("Alt+D");
+            }
             if store.config["shortcuts"]["quota"].is_null() {
                 store.config["shortcuts"]["quota"] = json!("Alt+A");
             }

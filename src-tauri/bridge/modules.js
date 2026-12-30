@@ -4,6 +4,11 @@ const items = [
   ["dashboard", "主面板", "时间、每日诗词和待办摘要", "启动时跳过主面板"],
   ["memo", "每日备忘", "极速备忘、提醒和刘海待办", "暂停极速备忘、提醒、飞书推送和刘海待办"],
   ["quota", "AI 额度管理", "后台查询、额度通知和刘海额度", "暂停查询和通知，保留账户配置"],
+  ["tools", "开发工具", "顶部标签与极速工具箱快捷键", "释放快捷键，保留稿纸和独立文本对比"],
+  ["toolJson", "JSON", "格式化、压缩、转义与校验", "隐藏 JSON 标签"],
+  ["toolTime", "时间戳", "时间戳与日期双向转换", "隐藏时间戳标签"],
+  ["toolJwt", "JWT", "仅在本地查看内容，不保存输入", "隐藏 JWT 标签"],
+  ["toolCalc", "计算稿纸", "本地自动保存历史稿纸", "隐藏计算稿纸，保留历史"],
   ["textDiff", "文本对比", "并排查看两段文本的差异", "隐藏文本对比入口"],
   ["smoke", "冒烟记录", "管理测试场景、用例和执行记录", "保留已有测试记录"],
   ["notch", "刘海屏", "在屏幕顶部显示日历和已启用的功能", "关闭所有屏幕的顶部感应和刘海快捷键"]
@@ -40,7 +45,7 @@ export function mountModules(getConfig, apply, toast) {
     if (key === "notch") {
       icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="3"/><path d="M9 4v3h6V4M8 21h8"/></svg>';
     } else {
-      icon.append(document.querySelector(`.nav-button[data-module="${key}"] .nav-icon`).cloneNode(true));
+      icon.append(document.querySelector(`.nav-button[data-module="${key.startsWith("tool") ? "tools" : key}"] .nav-icon`).cloneNode(true));
     }
     $("moduleOptions").append(button);
     button.onclick = () => save({ [key]: !enabled(getConfig(), key) });
@@ -48,7 +53,7 @@ export function mountModules(getConfig, apply, toast) {
   });
   const reset = $("resetModules");
   reset.onclick = () => save(Object.fromEntries(items.map(([key]) => [key, true])));
-  const shortcutHints = [["memo","quickMemoShortcutInput"],["notch","notchShortcutInput"],["quota","quotaShortcut"]]
+  const shortcutHints = [["memo","quickMemoShortcutInput"],["notch","notchShortcutInput"],["quota","quotaShortcut"],["tools","toolsShortcut"]]
     .map(([key,id]) => {
       const hint = document.createElement("small");
       hint.className = "setting-help";

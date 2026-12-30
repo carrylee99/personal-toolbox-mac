@@ -112,6 +112,8 @@
   const features = bridgeApi?.features;
   const enabled = key => !features || features.enabled(state.config, key);
   if (features) validSettingsTabs.add("modules");
+  const tools = window.developerTools;
+  if (tools) validModules.add("tools");
   const quota = window.aiQuota;
   if (quota) validModules.add("quota");
 
@@ -1036,8 +1038,12 @@
   }
 
   function renderShell() {
+    // 升级时保留原来打开的文本对比，停用工具箱后仍可单独使用。
+    const grouped = tools && enabled("tools");
+    const restoreDiff = grouped && state.activeModule === "textDiff" && enabled("textDiff");
+    if (restoreDiff) setActiveModule("tools");
     if (!enabled(state.activeModule)) {
-      const fallback = ["dashboard", "memo", "quota", "textDiff", "smoke", "settings"].find(enabled);
+      const fallback = ["dashboard", "memo", "quota", "tools", "textDiff", "smoke", "settings"].find(key => validModules.has(key) && enabled(key));
       setActiveModule(fallback);
       if (fallback === "settings") setSettingsTab("modules");
     }
@@ -1052,9 +1058,10 @@
     refs.sidebarToggleButton.title = state.sidebarCollapsed ? "展开侧栏" : "收起侧栏";
     refs.vaultLabel.textContent = state.config ? state.config.vaultPath : "Vault 未连接";
     document.querySelectorAll(".nav-button").forEach((button) => {
-      button.hidden = !enabled(button.dataset.module);
+      button.hidden = !enabled(button.dataset.module) || Boolean(grouped && button.dataset.module === "textDiff");
       button.classList.toggle("is-active", button.dataset.module === state.activeModule);
     });
+    tools?.activate(state.activeModule === "tools", state.config, restoreDiff);
     quota?.activate(state.activeModule === "quota");
     refs.dashboardModule.classList.toggle("is-active", state.activeModule === "dashboard");
     refs.smokeModule.classList.toggle("is-active", state.activeModule === "smoke");
@@ -2760,6 +2767,11 @@
     refs.notchEnabledInput.checked = !state.config.notch || state.config.notch.enabled !== false;
     refs.previewNotchButton.disabled = !refs.notchEnabledInput.checked;
     refs.notchHoverDelayInput.value = (state.config.notch?.hoverDelayMs ?? 2000) / 1000;
+    if (tools) {
+      const key = state.config.shortcuts?.tools || "Alt+D";
+      tools.shortcut.dataset.accelerator = key;
+      tools.shortcut.value = acceleratorToDisplay(key);
+    }
     const notchShortcut = state.config.shortcuts?.notch || "Alt+T";
     if (quota) {
       const key = state.config.shortcuts?.quota || "Alt+A";
@@ -2820,6 +2832,7 @@
     const openMain = refs.openMainShortcutInput.dataset.accelerator || "Alt+M";
     const notch = refs.notchShortcutInput.dataset.accelerator || "Alt+T";
     const keys = { quickMemo, openMain, notch };
+    if (tools) keys.tools = tools.shortcut.dataset.accelerator || "Alt+D";
     if (quota) keys.quota = quota.shortcut.dataset.accelerator || "Alt+A";
     state.config = await api.config.setShortcuts(keys);
     renderSettings();
@@ -3541,6 +3554,10 @@
         settings() { setActiveModule("settings"); setSettingsTab("shortcuts"); renderShell(); renderSettings(); quota.shortcut.focus(); },
         saveShortcuts, setToast
       });
+    }
+    if (tools) {
+      bindShortcutInput(tools.shortcut);
+      $("saveToolsShortcut").onclick = () => saveShortcuts().catch(error => setToast(error.message, true));
     }
     bindShortcutInput(refs.notchShortcutInput);
     bindShortcutInput(refs.quickMemoShortcutInput);
