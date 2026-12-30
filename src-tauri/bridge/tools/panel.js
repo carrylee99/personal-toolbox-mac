@@ -1,6 +1,7 @@
 import { icon, ib } from "./ui.js";
 import { paper } from "./paper.js";
-import { jsonView, timeView, jwtView, diffView } from "./editors.js";
+import { timeView } from "./timestamp.js";
+import { jsonView, jwtView, diffView } from "./editors.js";
 
 const tabs = [
   ["toolJson", "JSON", "json", jsonView],
@@ -44,6 +45,7 @@ export function mount(host, invoke) {
   }
   function select(tab, remember = true) {
     const previous = views.get(current);
+    previous?.hide?.();
     if (previous) previous.el.hidden = true;
     // JWT 仅在当前可见的工具内使用，离开即释放输入与解析内容。
     if (current?.[0] === "toolJwt" && current !== tab) discard(current);
@@ -112,6 +114,7 @@ export function mount(host, invoke) {
   });
   return {
     update(on, modules, restoreDiff) {
+      if (active && !on) views.get(current)?.hide?.();
       const next = tabs.filter(([key]) => modules?.[key] !== false);
       const changed = next.length !== available.length || next.some((t,i) => t !== available[i]);
       available = next;
