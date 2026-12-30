@@ -42,6 +42,7 @@ static KEYS: Mutex<Vec<(Shortcut, &'static str)>> = Mutex::new(Vec::new());
 extern "C" {
     fn tm_attach(window: *mut c_void, view: *mut c_void, kind: u8);
     fn tm_tools_pin(pinned: bool);
+    fn tm_hide_tools();
     fn tm_toggle();
     fn tm_quota();
     fn tm_quota_view(quota: bool);
@@ -293,16 +294,22 @@ extern "C" fn tm_release_panel() {
 fn toggle_tools(app: &AppHandle) -> Result<(), String> {
     static OPEN: Mutex<()> = Mutex::new(());
     let _creating = OPEN.lock().map_err(err)?;
-    if let Some(window) = app.get_webview_window("tools") {
-        return window.destroy().map_err(err);
-    }
     if !enabled(
         &app.state::<Mutex<Store>>().lock().map_err(err)?.config,
         "tools",
     ) {
         return Err("开发工具已关闭".into());
     }
+    if let Some(window) = app.get_webview_window("tools") {
+        // 只有原生面板能判断当前是否可见，Tauri 的宿主窗口始终隐藏。
+        return attach(&window, true);
+    }
     floating(app, "tools")
+}
+
+pub fn hide_tools(app: &AppHandle) -> Result<(), String> {
+    app.run_on_main_thread(|| unsafe { tm_hide_tools() })
+        .map_err(err)
 }
 
 pub fn pin_tools(app: &AppHandle, pinned: bool) -> Result<(), String> {
@@ -311,8 +318,22 @@ pub fn pin_tools(app: &AppHandle, pinned: bool) -> Result<(), String> {
 }
 
 #[no_mangle]
-extern "C" fn tm_tools_blur() {
+extern "C" fn tm_release_tools(reopen: bool) {
     if let Some(window) = APP.get().and_then(|app| app.get_webview_window("tools")) {
+        if reopen {
+            // 从睡眠恢复后需要重新创建同名宿主，等待旧窗口真正释放。
+            let app = window.app_handle().clone();
+            window.on_window_event(move |event| {
+                if matches!(event, tauri::WindowEvent::Destroyed) {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        if let Err(e) = toggle_tools(&app) {
+                            eprintln!("工具箱重新打开失败 {e}");
+                        }
+                    });
+                }
+            });
+        }
         let _ = window.destroy();
     }
 }

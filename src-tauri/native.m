@@ -360,7 +360,8 @@ void tm_close(void) {
 // 极速备忘必须在其他应用的全屏空间接收键盘，不能激活主窗口所在的桌面。
 // Tauri 仍拥有隐藏的宿主窗口，面板只在本次编辑期间托管 WKWebView。
 extern void tm_quick_blur(void);
-extern void tm_tools_blur(void);
+extern void tm_release_tools(bool reopen);
+void tm_hide_tools(void);
 @interface TrueMemoryQuickPanel : NSPanel
 @property BOOL tools;
 @property BOOL pinned;
@@ -373,7 +374,7 @@ extern void tm_tools_blur(void);
     dispatch_async(dispatch_get_main_queue(), ^{
         if (self.visible && !self.isKeyWindow && NSApp.keyWindow.parentWindow!=self) {
             if (!self.tools) tm_quick_blur();
-            else if (!self.pinned) tm_tools_blur();
+            else if (!self.pinned) tm_hide_tools();
         }
     });
 }
@@ -381,6 +382,26 @@ extern void tm_tools_blur(void);
 
 // 两个浮窗各自持有宿主和焦点状态，固定工具箱时仍能独立唤起极速备忘。
 static TrueMemoryQuickPanel *quickPanel, *toolsPanel;
+static NSTimer *toolsExpiry;
+
+static void cancelToolsExpiry(void) {
+    [toolsExpiry invalidate];
+    toolsExpiry=nil;
+}
+
+// 保留原 WebView 而不序列化任何工具输入。仅在真正关闭时计时，重复失焦不延长保留期。
+void tm_hide_tools(void) {
+    if (!toolsPanel.visible) return;
+    [toolsPanel orderOut:nil];
+    cancelToolsExpiry();
+    toolsExpiry=[NSTimer timerWithTimeInterval:120 repeats:NO block:^(NSTimer *timer) {
+        if (timer!=toolsExpiry || toolsPanel.visible) return;
+        toolsExpiry=nil;
+        tm_release_tools(false);
+    }];
+    [NSRunLoop.mainRunLoop addTimer:toolsExpiry forMode:NSRunLoopCommonModes];
+}
+
 void tm_tools_pin(bool pinned) { toolsPanel.pinned=pinned; }
 
 void tm_drag_quick(void) {
@@ -393,6 +414,19 @@ void tm_drag_quick(void) {
 
 static void presentQuick(NSWindow *owner, NSView *input, BOOL tools) {
     TrueMemoryQuickPanel *target=tools ? toolsPanel : quickPanel;
+    if (tools && target) {
+        if (target.visible) {
+            tm_hide_tools();
+            return;
+        }
+        // 睡眠唤醒时快捷键可能早于定时器到达，过期内容不能重新出现在屏幕上。
+        BOOL expired=toolsExpiry && toolsExpiry.fireDate.timeIntervalSinceNow<=0;
+        cancelToolsExpiry();
+        if (expired) {
+            tm_release_tools(true);
+            return;
+        }
+    }
     if (!target) {
         NSWindowStyleMask mask=NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel;
         TrueMemoryQuickPanel *floating=[[TrueMemoryQuickPanel alloc]
@@ -420,7 +454,7 @@ static void presentQuick(NSWindow *owner, NSView *input, BOOL tools) {
         input.hidden=NO;
         [floating.contentView addSubview:input];
         floating.initialFirstResponder=input;
-        // Esc、提交和外部点击最终都会销毁宿主。先归还视图，避免留下孤立的面板。
+        // 关闭宿主时先归还视图，避免留下孤立的面板或过期计时器。
         NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
         __block id observer=[center addObserverForName:NSWindowWillCloseNotification object:owner
             queue:nil usingBlock:^(NSNotification * __unused note) {
@@ -430,7 +464,10 @@ static void presentQuick(NSWindow *owner, NSView *input, BOOL tools) {
                 [input removeFromSuperview];
                 [container addSubview:input];
                 if (quickPanel==floating) quickPanel=nil;
-                if (toolsPanel==floating) toolsPanel=nil;
+                if (toolsPanel==floating) {
+                    cancelToolsExpiry();
+                    toolsPanel=nil;
+                }
             }];
     }
     NSRect area=(pointerScreen() ?: NSScreen.mainScreen).visibleFrame;
