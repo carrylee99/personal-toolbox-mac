@@ -26,14 +26,14 @@ static __weak NSResponder *previousResponder;
 static __weak NSView *host;
 static __weak NSView *browser;
 static NSTimer *idleTimer;
-static id globalMonitor, localMonitor, screenObserver, spaceObserver;
+static id globalMonitor, localMonitor, motionMonitor, screenObserver, spaceObserver;
+static NSTimer *motionTimer;
 static NSTimer *hoverTimer, *exitTimer, *hideTimer;
 static NSScreen *activeScreen, *hoverScreen;
 static BOOL enabled, expanded, keyboard, entered, suppressed, reversing;
 static NSTimeInterval delay;
 
-static NSScreen *pointerScreen(void) {
-    NSPoint p = NSEvent.mouseLocation;
+static NSScreen *screenAt(NSPoint p) {
     for (NSScreen *screen in NSScreen.screens) {
         if (NSPointInRect(p,screen.frame) || (p.y==NSMaxY(screen.frame) && p.x>=NSMinX(screen.frame) && p.x<NSMaxX(screen.frame))) {
             return screen;
@@ -42,8 +42,11 @@ static NSScreen *pointerScreen(void) {
     return nil;
 }
 
-static BOOL hot(NSScreen *screen) {
-    NSPoint p = NSEvent.mouseLocation;
+static NSScreen *pointerScreen(void) {
+    return screenAt(NSEvent.mouseLocation);
+}
+
+static BOOL hotAt(NSScreen *screen, NSPoint p) {
     return screen && fabs(p.x-NSMidX(screen.frame)) <= 80 &&
         p.y >= NSMaxY(screen.frame)-4 && p.y <= NSMaxY(screen.frame);
 }
@@ -63,7 +66,8 @@ static BOOL inside(void) {
     }
     NSRect region=bounds(activeScreen);
     region.size.height=NSMaxY(activeScreen.frame)-region.origin.y;
-    return NSPointInRect(NSEvent.mouseLocation,region) || hot(activeScreen);
+    NSPoint point=NSEvent.mouseLocation;
+    return NSPointInRect(point,region) || hotAt(activeScreen,point);
 }
 
 static void cancelHover(void) {
@@ -160,7 +164,41 @@ static void present(void) {
     tm_state(true,keyboard,showQuota,memoEnabled,quotaEnabled);
 }
 
+static void trackMotion(NSPoint point);
+
+// 静止时只等首个移动事件。接近感应区、悬停计时和展开期间也逐事件处理，
+// 避免短暂移出又移回时沿用旧的悬停起点。
+static void listenForMotion(void) {
+    [motionTimer invalidate];
+    motionTimer=nil;
+    if (enabled && !motionMonitor) {
+        motionMonitor=[NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskMouseMoved handler:^(NSEvent * __unused e) {
+            trackMotion(NSEvent.mouseLocation);
+        }];
+    }
+}
+
+// 高回报率鼠标每秒可产生数百次跨应用唤醒。远离刘海时仅在连续移动期间
+// 每 50 ms 检查一次位置，不论连接几块屏幕都只使用一个计时器。
+static void sampleMotion(NSPoint start) {
+    if (motionTimer || !motionMonitor) return;
+    [NSEvent removeMonitor:motionMonitor];
+    motionMonitor=nil;
+    __block NSPoint last=start;
+    motionTimer=[NSTimer timerWithTimeInterval:0.05 repeats:YES block:^(NSTimer * __unused t) {
+        NSPoint point=NSEvent.mouseLocation;
+        if (NSEqualPoints(point,last) || NSEvent.pressedMouseButtons) {
+            listenForMotion();
+            return;
+        }
+        last=point;
+        trackMotion(point);
+    }];
+    [NSRunLoop.mainRunLoop addTimer:motionTimer forMode:NSRunLoopCommonModes];
+}
+
 static void openPanel(NSScreen *screen, BOOL byKey, BOOL forceQuota) {
+    listenForMotion();
     cancelHover();
     [idleTimer invalidate];
     [hideTimer invalidate];
@@ -180,17 +218,17 @@ static void openPanel(NSScreen *screen, BOOL byKey, BOOL forceQuota) {
     }
 }
 
-static void track(NSEvent *event) {
-    if (!enabled) {
-        return;
+static void trackClick(NSEvent *event) {
+    if (!enabled) return;
+    listenForMotion();
+    if (expanded && (!inside() || (event.window != panel && !NSPointInRect(NSEvent.mouseLocation,panel.frame)))) {
+        closePanel(NO);
     }
-    if (event.type!=NSEventTypeMouseMoved) {
-        if (expanded && (!inside() || (event.window != panel && !NSPointInRect(NSEvent.mouseLocation,panel.frame)))) {
-            closePanel(NO);
-        }
-        cancelHover();
-        return;
-    }
+    cancelHover();
+}
+
+static void trackMotion(NSPoint point) {
+    if (!enabled) return;
     if (expanded) {
         if (inside()) {
             entered=YES;
@@ -210,8 +248,14 @@ static void track(NSEvent *event) {
         openPanel(activeScreen,NO,NO);
         return;
     }
-    NSScreen *screen=pointerScreen();
-    if (!hot(screen)) {
+    NSScreen *screen=screenAt(point);
+    // 在实际 160 × 4 感应区外围提前切回监听，感应范围和用户设置的延时不变。
+    if (reversing || (screen && NSMaxY(screen.frame)-point.y <= 40 && fabs(point.x-NSMidX(screen.frame)) <= 160)) {
+        listenForMotion();
+    } else {
+        sampleMotion(point);
+    }
+    if (!hotAt(screen,point)) {
         cancelHover();
         suppressed=NO;
         return;
@@ -224,7 +268,8 @@ static void track(NSEvent *event) {
     hoverTimer=[NSTimer scheduledTimerWithTimeInterval:delay repeats:NO block:^(NSTimer * __unused t) {
         NSScreen *target=hoverScreen;
         cancelHover();
-        if (enabled && target==pointerScreen() && hot(target)) {
+        NSPoint p=NSEvent.mouseLocation;
+        if (enabled && target==screenAt(p) && hotAt(target,p)) {
             openPanel(target,NO,NO);
         }
     }];
@@ -243,6 +288,12 @@ void tm_configure(bool on, unsigned int millis, bool memo, bool quota) {
     if (!enabled) {
         closePanel(NO);
         reversing=NO;
+        [motionTimer invalidate];
+        motionTimer=nil;
+        if (motionMonitor) {
+            [NSEvent removeMonitor:motionMonitor];
+            motionMonitor=nil;
+        }
         if (globalMonitor) {
             [NSEvent removeMonitor:globalMonitor];
             globalMonitor=nil;
@@ -263,10 +314,12 @@ void tm_configure(bool on, unsigned int millis, bool memo, bool quota) {
         }];
     }
     if (!localMonitor) {
-        NSEventMask mask=NSEventMaskMouseMoved|NSEventMaskLeftMouseDown|NSEventMaskRightMouseDown|NSEventMaskOtherMouseDown;
-        globalMonitor=[NSEvent addGlobalMonitorForEventsMatchingMask:mask handler:^(NSEvent *e){track(e);}];
-        localMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent *(NSEvent *e){
-            track(e);
+        listenForMotion();
+        NSEventMask mask=NSEventMaskLeftMouseDown|NSEventMaskRightMouseDown|NSEventMaskOtherMouseDown;
+        globalMonitor=[NSEvent addGlobalMonitorForEventsMatchingMask:mask handler:^(NSEvent *e){trackClick(e);}];
+        localMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:mask|NSEventMaskMouseMoved handler:^NSEvent *(NSEvent *e){
+            if (e.type==NSEventTypeMouseMoved) trackMotion(NSEvent.mouseLocation);
+            else trackClick(e);
             return e;
         }];
     }
