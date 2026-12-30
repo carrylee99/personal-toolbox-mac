@@ -1010,19 +1010,38 @@
     renderSettings();
   }
 
+  // 只暂停不可见页面的定时绘制。保存、跨窗口数据同步和后台提醒不依赖这些计时器。
+  function refreshMemoBoundary() {
+    if (!state.memoDrawerOpen) {
+      renderMemoShell();
+      renderMemoListView();
+    }
+  }
+
+  function syncViewTimers() {
+    const active = document.hidden ? null : state.activeModule;
+    for (const [module, key, refresh, interval] of [
+      ["dashboard", "dashboard-clock", renderDashboardTime, 1000],
+      ["memo", "memo-boundary", refreshMemoBoundary, 30000]
+    ]) {
+      if (active !== module) {
+        clearInterval(timers.get(key));
+        timers.delete(key);
+      } else if (!timers.has(key)) {
+        // 再次显示时立即补齐时钟、截止状态和延期分类，避免等下一次定时刷新。
+        timers.set(key, window.setInterval(refresh, interval));
+        refresh();
+      }
+    }
+  }
+
   function renderShell() {
     if (!enabled(state.activeModule)) {
       const fallback = ["dashboard", "memo", "quota", "textDiff", "smoke", "settings"].find(enabled);
       setActiveModule(fallback);
       if (fallback === "settings") setSettingsTab("modules");
     }
-    if (state.activeModule === "dashboard" && !timers.has("dashboard-clock")) {
-      renderDashboardTime();
-      timers.set("dashboard-clock", window.setInterval(renderDashboardTime, 1000));
-    } else if (state.activeModule !== "dashboard") {
-      clearInterval(timers.get("dashboard-clock"));
-      timers.delete("dashboard-clock");
-    }
+    syncViewTimers();
     if (state.activeModule !== "memo" && state.memoDrawerOpen) {
       state.memoDrawerOpen = false;
       renderMemoDrawer();
@@ -3619,12 +3638,9 @@
   $("quickMemoGroupSeparatorInput").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); saveGroupSeparator(event.target.value); } });
   const moduleSettings = features?.mountModules(() => state.config, applyModules, setToast);
   bindEvents();
-  timers.set("memo-boundary", window.setInterval(() => {
-    if (state.activeModule === "memo" && !state.memoDrawerOpen) {
-      renderMemoShell();
-      renderMemoListView();
-    }
-  }, 30000));
+  document.addEventListener("visibilitychange", () => {
+    if (state.config) syncViewTimers();
+  });
   reloadAll().then(() => api.memo.ready()).catch((error) => {
     console.error(error);
     setToast("备忘导航初始化失败：" + error.message, true);
