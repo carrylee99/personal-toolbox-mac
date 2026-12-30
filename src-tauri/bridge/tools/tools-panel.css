@@ -53,7 +53,7 @@ aside { display:flex; flex-direction:column; width:213px; background:var(--bg); 
 .bar { color:var(--muted); flex-wrap:wrap; gap:8px }
 .mini,select,.bar input[type=search] { border-radius:7px; background:var(--surface-soft); color:var(--text); border:1px solid var(--line); padding:0 11px; height:32px; font-size:12px }
 .bar input[type=search] { margin-left:auto; width:150px }
-.bar input:focus,.time input:focus,.pane:focus-within { border-color:var(--sky) }
+.bar input:focus,.pane:focus-within { border-color:var(--sky) }
 .bar label { display:flex; align-items:center }
 .duo { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; flex:1; min-height:0 }
 .pane { border:1px solid var(--line); border-radius:10px; overflow:hidden; background:var(--bg); display:flex; flex-direction:column; min-width:0 }
@@ -70,16 +70,57 @@ mark { background:var(--accent-soft); color:var(--text) }
 mark.hit { background:var(--warn); color:var(--bg) }
 .diff pre { border-top:1px solid var(--line); color:var(--text) }
 .added,.removed { font-weight:bold; background:var(--surface-tint) }
-.time { margin:0 auto; width:100%; max-width:720px; overflow:auto }
-.time .bar button { margin-left:auto }
-.time label { color:var(--muted); font-size:12px }
-.time input { font:20px var(--mono); padding:10px 14px; border:1px solid var(--line); border-radius:9px; width:100%; color:var(--text); background:var(--bg); display:block }
-.time label input { margin-top:6px; font-size:16px }
-.output .head { border-bottom:1px solid var(--line); color:var(--muted); padding:0 }
-.output code { font:15px var(--mono); color:var(--text); margin-left:auto; margin-right:10px; user-select:text }
 @media (max-width:770px) {
   nav button { padding:0 7px; gap:5px }
   aside { width:185px }
   .calc { padding:0 16px 18px }
   .result { font-size:25px }
+}
+
+/* 主窗口和 870 × 512 浮窗复用三行转换区，时间戳与日期都保留等宽数字。 */
+.timestamp { flex:1; min-width:0; padding:20px 32px; overflow:auto; font-size:14px; font-variant-numeric:tabular-nums }
+.time-options,.time-options > div,.time-input,.live-clock > div,.date-picker > div,.date-picker label { display:flex; align-items:center }
+.time-options { gap:12px; padding-bottom:17px }
+.time-options > div,.time-options select,.time-input,.date-picker input { background:var(--bg); border:1px solid var(--line); border-radius:8px }
+.time-options > div { padding:3px; gap:2px }
+.time-options button { height:30px; min-width:53px; font-weight:500; border-radius:5px; color:var(--muted) }
+.time-options button[aria-pressed=true] { background:var(--accent-soft); color:var(--sky); box-shadow:none }
+.time-options select { height:38px; flex:1; max-width:395px; padding:0 12px; cursor:pointer; font-size:13px; text-overflow:ellipsis }
+.conversion,.live-clock { border-top:1px solid var(--line); padding:20px 0 26px }
+.conversion label,.live-clock > span { display:block; margin-bottom:13px; color:var(--muted); line-height:20px }
+.time-pair { display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); align-items:center; gap:18px }
+.time-input { height:40px; padding:0 4px 0 12px }
+.time-input:focus-within,.date-picker input:focus { border-color:var(--sky) }
+.time-input input { flex:1; height:100%; font-size:15px }
+.time-input input[aria-invalid=true] { color:var(--fail) }
+.converted { justify-content:flex-start; padding:0 8px; font-size:15px; font-weight:500; gap:10px; text-align:left; white-space:normal; overflow-wrap:anywhere; user-select:text }
+.converted .i { color:var(--muted); width:14px; height:14px }
+.converted:disabled { cursor:default; background:transparent; color:var(--muted); opacity:1 }
+.converted:disabled .i { display:none }
+.converted.bad { font-size:13px; color:var(--fail) }
+.live-clock { padding-bottom:0 }
+.live-clock > div { gap:24px }
+.clock-value { font-size:20px; font-weight:500; justify-content:flex-start; letter-spacing:.15px; min-width:235px; padding:0 6px; margin-left:-6px; user-select:text }
+.clock-toggle { color:var(--fail); height:32px; padding:0 9px; font-weight:500; gap:6px }
+.clock-toggle:not(.paused) svg { stroke-width:3.7 }
+.clock-toggle.paused { color:var(--pass) }
+.timestamp dialog { padding:0; color:var(--text); background:var(--surface); border:1px solid var(--line); border-radius:13px; box-shadow:var(--shadow); max-height:95vh }
+.timestamp dialog::backdrop { background:#0005 }
+.date-picker { width:310px; padding:12px 16px 14px; font-size:13px }
+.date-picker > div,.date-picker label { justify-content:space-between }
+.date-picker .days { display:grid; grid-template-columns:repeat(7,1fr); margin:6px 0 12px; gap:2px }
+.days span { text-align:center; color:var(--muted); font-size:12px; line-height:24px }
+.days button,.date-picker > div:last-child button { height:30px; font-weight:500; padding:0 9px }
+.days button.today { color:var(--sky) }
+.days button[aria-pressed=true],.date-picker button[data-do=confirm] { color:white; background:var(--accent) }
+.date-picker label { border-top:1px solid var(--line); padding:12px 0; color:var(--muted) }
+.date-picker input { height:32px; text-align:center; color:var(--text) }
+.date-picker button[data-do=now] { margin-right:auto; color:var(--sky) }
+.date-picker button[data-do=cancel] { margin-right:6px }
+@media (max-height:560px) {
+  .timestamp { padding:16px 28px }
+  .time-options { padding-bottom:15px }
+  .conversion,.live-clock { padding-top:16px }
+  .conversion { padding-bottom:20px }
+  .conversion label,.live-clock > span { margin-bottom:10px }
 }
