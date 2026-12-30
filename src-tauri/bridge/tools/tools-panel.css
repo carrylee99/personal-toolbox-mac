@@ -61,6 +61,9 @@ aside { display:flex; flex-direction:column; width:213px; background:var(--bg); 
 .copy-fallback { position:fixed; left:-9999px; top:0 }
 textarea,pre { flex:1; padding:15px; font:13px/1.8 var(--mono); margin:0; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; resize:none; user-select:text }
 pre { color:var(--sky) }
+.jwt-views button { height:28px; padding:0 10px; font-size:12px; color:var(--muted) }
+.jwt-views button[aria-pressed=true] { color:var(--sky) }
+pre.jwt-principal { font-size:13px; padding:10px 14px; line-height:19px; tab-size:2 }
 summary { cursor:pointer; list-style-position:inside }
 .children { padding-left:2ch }
 details[open] > summary .folded { display:none }

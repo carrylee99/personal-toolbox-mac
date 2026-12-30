@@ -132,19 +132,60 @@ function localDate(ms, utc = false) {
     part("Hours")+":"+part("Minutes")+":"+part("Seconds")+"."+part("Milliseconds").padStart(3,"0");
 }
 
-export function jwtView({el,status,copy,tips}) {
-  const [input,out] = pair(el,"本地解析 · 未验证签名","JWT","粘贴 JWT，切换工具后清空");
+// 优先取顶层 principal，再按层查找被业务对象包裹的同名字段。
+// 截取原始 JSON 片段，避免重新序列化时改变长整型 ID。
+function principalText(raw) {
+  const queue = [parseTree(raw)];
+  for (let i = 0; i < queue.length; i++) {
+    const node = queue[i];
+    if (node.type !== "object") continue;
+    for (const property of node.children) {
+      const [key,value] = property.children;
+      if (value.type !== "object") continue;
+      if (key.value === "principal") {
+        return format(raw.slice(value.offset,value.offset+value.length),false,document.createDocumentFragment());
+      }
+      queue.push(value);
+    }
+  }
+  return "";
+}
+
+export function jwtView({el,status,copy,tips,floating}) {
+  const [input,out] = pair(el,"本地解析 · 未验证签名","JWT",floating ? "粘贴 JWT" : "粘贴 JWT，切换工具后清空");
+  const title = out.previousElementSibling.querySelector("span");
+  title.className = "jwt-views";
+  title.innerHTML = btn("principal","principal","") + btn("完整结果","full","");
+  const [principalButton,fullButton] = title.children;
+  let principal = "", full = "", expiry;
+  function render(detail) {
+    principalButton.hidden = !principal;
+    principalButton.setAttribute("aria-pressed",String(detail));
+    fullButton.setAttribute("aria-pressed",String(!detail));
+    out.classList.toggle("jwt-principal",detail);
+    out.textContent = detail ? principal : full;
+    out.scrollTop = 0;
+  }
+  principalButton.onclick = () => render(true);
+  fullButton.onclick = () => render(false);
+  function updateStatus() {
+    if (el.hidden || document.hidden) return;
+    if (!input.value.trim()) return status("等待输入");
+    if (!full) return status("无法解析，请检查 JWT 格式");
+    status(typeof expiry !== "number" ? "无过期时间" : expiry*1000 <= Date.now() ? "已过期" : "未到过期时间");
+  }
   function decode(segment) {
     if (!/^[a-zA-Z0-9_-]+$/.test(segment)) throw Error();
     const bytes = Uint8Array.from(atob(segment.replace(/-/g,"+").replace(/_/g,"/")), c=>c.charCodeAt(0));
     const raw = new TextDecoder("utf-8",{fatal:true}).decode(bytes);
     const data = JSON.parse(raw);
     if (!data || typeof data !== "object" || Array.isArray(data)) throw Error();
-    return {data, pretty: format(raw,false,document.createDocumentFragment())};
+    return {raw, data, pretty: format(raw,false,document.createDocumentFragment())};
   }
   input.oninput = () => {
-    out.textContent = "";
-    if (!input.value.trim()) return status("等待输入");
+    full = principal = "";
+    expiry = undefined;
+    if (!input.value.trim()) { render(false); updateStatus(); return; }
     try {
       const parts = input.value.trim().split(".");
       if (parts.length !== 3) throw Error();
@@ -156,14 +197,28 @@ export function jwtView({el,status,copy,tips}) {
           dates.push(label+"  "+localDate(ms).slice(0,19).replace("T"," "));
         }
       }
-      out.textContent = [...dates,"","Header",header.pretty,"","Payload",payload.pretty].join("\n").trim();
-      const exp = payload.data.exp;
-      status(typeof exp !== "number" ? "无过期时间" : exp*1000 <= Date.now() ? "已过期" : "未到过期时间");
-    } catch { status("无法解析，请检查 JWT 格式"); }
+      principal = principalText(payload.raw);
+      full = ["Payload",payload.pretty,"",...dates,"","Header",header.pretty].join("\n");
+      expiry = payload.data.exp;
+    } catch {
+      // 无效输入不显示上一个账号的任何数据。
+      full = principal = "";
+    }
+    render(!!principal);
+    updateStatus();
   };
   el.querySelector('[data-do="clear"]').onclick = () => { input.value=""; input.oninput(); input.focus(); };
   el.querySelector('[data-do="copy"]').onclick = () => copy(out.textContent);
-  return {show(){ tips.textContent = "不联网 · 不保存"; input.oninput(); input.focus(); }};
+  input.oninput();
+  document.addEventListener("visibilitychange",updateStatus);
+  return {
+    show() {
+      tips.textContent = floating ? "仅内存保留 · 关闭 2 分钟后清空" : "不联网 · 不保存";
+      updateStatus();
+      input.focus();
+    },
+    dispose() { document.removeEventListener("visibilitychange",updateStatus); }
+  };
 }
 
 export function diffView({el,status,copy}) {

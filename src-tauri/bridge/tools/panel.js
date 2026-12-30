@@ -47,8 +47,8 @@ export function mount(host, invoke) {
     const previous = views.get(current);
     previous?.hide?.();
     if (previous) previous.el.hidden = true;
-    // JWT 仅在当前可见的工具内使用，离开即释放输入与解析内容。
-    if (current?.[0] === "toolJwt" && current !== tab) discard(current);
+    // 主窗口离开 JWT 仍立即清空；浮窗只在本次内存会话中保留，随原生窗口销毁。
+    if (!invoke && current?.[0] === "toolJwt" && current !== tab) discard(current);
     current = tab;
     if (tab && remember) localStorage.setItem(lastTool, tab[0]);
     $("nav").innerHTML = available.map(t => {
@@ -72,7 +72,7 @@ export function mount(host, invoke) {
         el.innerHTML = "<slot></slot>";
         views.set(tab, {el, show: () => host.querySelector("#textDiffLeftInput")?.focus()});
       } else {
-        const api = tab[3]({el, status, copy, actions, notify, tips: $("#tips")});
+        const api = tab[3]({el, status, copy, actions, notify, floating: !!invoke, tips: $("#tips")});
         views.set(tab, {el, ...api});
       }
     }
