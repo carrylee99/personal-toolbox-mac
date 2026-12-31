@@ -228,7 +228,7 @@ fn handle(window: tauri::WebviewWindow, op: &str, args: Value) -> Reply {
         ),
         "tools" => matches!(
             op,
-            "tools:config" | "tools:close" | "tools:drag" | "tools:pin"
+            "tools:config" | "tools:close" | "tools:drag" | "tools:pin" | "tools:layout"
         ),
         "quick" => {
             op.starts_with("quickMemo:")
@@ -287,6 +287,7 @@ fn handle(window: tauri::WebviewWindow, op: &str, args: Value) -> Reply {
             windows::quick(app, json!({"dueAt":args[0],"groupId":args[1]}))?;
         }
         "tools:config" => return Ok(tools_config(&state.lock().map_err(err)?.config)),
+        "tools:layout" => windows::tools_layout(app, string(&args[0]))?,
         "tools:pin" => windows::pin_tools(app, args[0] == true)?,
         "tools:drag" | "quickMemo:drag" => windows::drag_quick(app)?,
         "tools:close" => windows::hide_tools(app)?,

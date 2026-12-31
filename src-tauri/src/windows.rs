@@ -43,6 +43,7 @@ extern "C" {
     fn tm_attach(window: *mut c_void, view: *mut c_void, kind: u8);
     fn tm_tools_pin(pinned: bool);
     fn tm_hide_tools();
+    fn tm_tools_layout(mode: u8);
     fn tm_toggle();
     fn tm_quota();
     fn tm_quota_view(quota: bool);
@@ -307,6 +308,24 @@ fn toggle_tools(app: &AppHandle) -> Result<(), String> {
     floating(app, "tools")
 }
 
+#[no_mangle]
+extern "C" fn tm_tools_home() {
+    if let Some(window) = APP.get().and_then(|app| app.get_webview_window("tools")) {
+        let _ = window.emit("tools:home", ());
+    }
+}
+
+pub fn tools_layout(app: &AppHandle, layout: &str) -> Result<(), String> {
+    let mode = match layout {
+        "menu" => 0,
+        "compact" => 1,
+        "large" => 2,
+        _ => return Err("无效的工具箱尺寸".into()),
+    };
+    app.run_on_main_thread(move || unsafe { tm_tools_layout(mode) })
+        .map_err(err)
+}
+
 pub fn hide_tools(app: &AppHandle) -> Result<(), String> {
     app.run_on_main_thread(|| unsafe { tm_hide_tools() })
         .map_err(err)
@@ -341,7 +360,7 @@ extern "C" fn tm_release_tools(reopen: bool) {
 fn floating(app: &AppHandle, label: &str) -> Result<(), String> {
     let (title, page, width, height) = match label {
         "quick" => ("极速备忘", "quick-memo.html", 520., 190.),
-        "tools" => ("极速工具箱", "tools.html", 870., 512.),
+        "tools" => ("极速工具箱", "tools.html", 528., 80.),
         _ => ("刘海待办", "notch.html", 480., 284.),
     };
     let quick = label != "notch";
