@@ -2,7 +2,14 @@
   const popup = document.getElementById("floatingTools");
   const invoke = (op, ...args) => window.__TAURI__.core.invoke("dispatch", { op: "tools:" + op, args });
   if (popup) {
+    // 首次载入工具包时不丢弃紧接着全局快捷键按下的数字。
+    let ready = false, pendingKey;
     window.addEventListener("keydown", event => {
+      if (!ready && !event.isComposing && !event.repeat && !event.altKey && !event.metaKey &&
+          !event.ctrlKey && !event.shiftKey && /^(Digit|Numpad)[1-5]$/.test(event.code)) {
+        pendingKey = event.code;
+        event.preventDefault();
+      }
       if (event.key === "Escape" && !event.isComposing && !event.defaultPrevented) invoke("close");
     });
     // 浮窗从不启动主窗口的数据服务，仅在打开期间接收外观和功能开关。
@@ -14,7 +21,13 @@
         panel.update(true, config.modules);
       };
       await window.__TAURI__.event.listen("tools:changed", event => apply(event.payload));
+      await window.__TAURI__.event.listen("tools:home", () => {
+        pendingKey = null;
+        panel.home();
+      });
       apply(await invoke("config"));
+      ready = true;
+      if (pendingKey && !document.hidden) panel.openNumber(pendingKey);
     })().catch(() => { popup.textContent = "工具箱打开失败，请按 Esc 后重试"; });
     return;
   }

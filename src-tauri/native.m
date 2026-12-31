@@ -361,6 +361,7 @@ void tm_close(void) {
 // Tauri 仍拥有隐藏的宿主窗口，面板只在本次编辑期间托管 WKWebView。
 extern void tm_quick_blur(void);
 extern void tm_release_tools(bool reopen);
+extern void tm_tools_home(void);
 void tm_hide_tools(void);
 @interface TrueMemoryQuickPanel : NSPanel
 @property BOOL tools;
@@ -384,6 +385,26 @@ void tm_hide_tools(void);
 static TrueMemoryQuickPanel *quickPanel, *toolsPanel;
 static NSTimer *toolsExpiry;
 
+// 可见的窗口是托管 WebView 的 NSPanel。以它的中心缩放，边缘处收回到当前屏幕可用范围。
+void tm_tools_layout(uint8_t mode) {
+    if (!toolsPanel) return;
+    NSRect area=(toolsPanel.screen ?: pointerScreen() ?: NSScreen.mainScreen).visibleFrame;
+    NSSize size=NSMakeSize(528,80); // 菜单 52pt，下方快捷键提示 28pt。
+    if (toolsPanel.visible && mode) {
+        size=mode==1 ? NSMakeSize(870,512) : NSMakeSize(960,620);
+    }
+    size.width=MIN(size.width,NSWidth(area));
+    size.height=MIN(size.height,NSHeight(area));
+    NSRect frame=toolsPanel.frame;
+    if (NSEqualSizes(size,frame.size)) return;
+    CGFloat x=round(NSMidX(frame)-size.width/2);
+    CGFloat y=round(NSMidY(frame)-size.height/2);
+    x=MIN(MAX(x,NSMinX(area)),NSMaxX(area)-size.width);
+    y=MIN(MAX(y,NSMinY(area)),NSMaxY(area)-size.height);
+    [toolsPanel setFrame:NSMakeRect(x,y,size.width,size.height) display:YES];
+    [toolsPanel invalidateShadow];
+}
+
 static void cancelToolsExpiry(void) {
     [toolsExpiry invalidate];
     toolsExpiry=nil;
@@ -393,6 +414,9 @@ static void cancelToolsExpiry(void) {
 void tm_hide_tools(void) {
     if (!toolsPanel.visible) return;
     [toolsPanel orderOut:nil];
+    // 再次唤起时先显示横条，保留后台各工具的输入，避免直接暴露上次的 JWT。
+    tm_tools_layout(0);
+    tm_tools_home();
     cancelToolsExpiry();
     toolsExpiry=[NSTimer timerWithTimeInterval:120 repeats:NO block:^(NSTimer *timer) {
         if (timer!=toolsExpiry || toolsPanel.visible) return;

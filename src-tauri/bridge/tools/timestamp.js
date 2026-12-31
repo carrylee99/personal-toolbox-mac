@@ -194,9 +194,11 @@ export function timeView({el, status, tips, copy}) {
     tips.textContent = "点击结果复制";
     schedule();
   }
+  const digits = document.createTextNode("");
+  clock.append(digits);
   function tick() {
     if (!paused) time = Date.now();
-    clock.textContent = unit === "ns" ? String(BigInt(time)*1000000n) : String(unit === "ms" ? time : Math.floor(time/1000));
+    digits.data = unit === "ns" ? String(BigInt(time)*1000000n) : String(unit === "ms" ? time : Math.floor(time/1000));
   }
   // 只有当前可见的时间戳页面需要时钟。暂停时保留同一瞬间，切换单位不重新取时。
   function schedule() {
@@ -211,7 +213,16 @@ export function timeView({el, status, tips, copy}) {
     toggle.classList.toggle("paused",paused);
   }
   toggle.onclick = () => { paused = !paused; displayToggle(); schedule(); };
-  clock.onclick = () => copy(clock.textContent);
+  // 时钟每 100ms 更新，保留同一个文本节点并复制按下时看到的数字。
+  let captured;
+  clock.onpointerdown = event => { if (event.button === 0) captured = digits.data; };
+  clock.onpointercancel = () => { captured = null; };
+  clock.onclick = event => {
+    const value = event.detail && captured || digits.data;
+    captured = null;
+    copy(value);
+    tips.textContent = "本次取值  " + value;
+  };
   for (const btn of el.querySelectorAll("[data-unit]")) {
     btn.onclick = () => { unit = btn.dataset.unit; manual = true; refresh(); };
   }

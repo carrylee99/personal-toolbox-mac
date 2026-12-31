@@ -15,15 +15,21 @@ function pair(el, controls, title, placeholder) {
 }
 
 // 从语法树的原始区间取值，保留长整型 ID、指数写法、转义和重复键。
-function format(raw, compact, output) {
+function parseJson(raw) {
   const errors = [];
   const tree = parseTree(raw, errors, {disallowComments:true, allowTrailingComma:false});
   if (errors.length || !tree) {
     const lines = raw.slice(0,errors[0]?.offset || 0).split("\n");
     throw Error(`JSON 格式错误 · 第 ${lines.length} 行，第 ${lines.at(-1).length+1} 列`);
   }
+  return tree;
+}
+
+function format(raw, compact, output) {
+  const tree = parseJson(raw);
   const literal = node => raw.slice(node.offset,node.offset+node.length);
   const parts = [];
+  let lineNo = 0;
   const visual = !compact && raw.length < 100000;
   function visit(node, level, parent, label, comma) {
     if (level > 160) throw Error("嵌套过深");
@@ -34,6 +40,7 @@ function format(raw, compact, output) {
       parts.push(pad,sep,literal(node),comma);
       if (visual) {
         const line = text("div",sep);
+        line.dataset.line = ++lineNo;
         line.append(text("span", literal(node),node.type),comma);
         parent.append(line);
       }
@@ -47,6 +54,7 @@ function format(raw, compact, output) {
       children = text("div","","children");
       group.open = true;
       const summary = text("summary",sep+start);
+      summary.dataset.line = ++lineNo;
       summary.append(text("span"," … "+end+comma,"folded"));
       group.append(summary,children,text("div",end+comma));
       parent.append(group);
@@ -57,6 +65,7 @@ function format(raw, compact, output) {
         object ? literal(child.children[0]) : "", i+1 < node.children.length ? "," : "");
     });
     if (!compact) parts.push("\n",pad);
+    if (visual) children.nextElementSibling.dataset.line = ++lineNo;
     parts.push(end,comma);
   }
   visit(tree,0,output,"","");
@@ -66,9 +75,24 @@ function format(raw, compact, output) {
 }
 
 export function jsonView({el,status,copy,tips}) {
-  const [input,out] = pair(el, btn("格式化","pretty")+btn("压缩","compact")+btn("转义","escape")+btn("反转义","unescape")+
-    '<input type="search" aria-label="查找结果" placeholder="查找结果" maxlength="100">',"JSON 原文","粘贴或输入 JSON");
-  const search = el.querySelector("input");
+  el.className = "json";
+  el.innerHTML = `<textarea spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"
+    aria-label="JSON 原文" placeholder="粘贴或输入 JSON"></textarea>
+    <pre tabindex="0" aria-label="JSON 结果" hidden></pre>`;
+  const toolbar = document.createElement("div");
+  toolbar.className = "j-actions";
+  toolbar.innerHTML = btn("编辑原文","edit") + btn("格式化","pretty") + btn("压缩","compact") +
+    btn("转义","escape") + btn("反转义","unescape") +
+    '<input type="search" aria-label="查找结果" placeholder="查找结果" maxlength="100">' +
+    ib("copy","复制结果","copy") + btn("清空","clear");
+  const input = el.querySelector("textarea"), out = el.querySelector("pre");
+  const search = toolbar.querySelector("input");
+  const editButton = toolbar.querySelector("[data-do=edit]");
+  function editing(on) {
+    input.hidden = !on;
+    out.hidden = editButton.disabled = on;
+    tips.textContent = on ? "粘贴自动格式化 · ⌘ ↵ 格式化" : "双击编辑原文 · 查找时按 ↵ 跳到下一处";
+  }
   let mode = "pretty", result = "", index = 0;
   function highlight() {
     const query = search.value;
@@ -92,7 +116,8 @@ export function jsonView({el,status,copy,tips}) {
   }
   function render() {
     const raw = input.value;
-    el.querySelectorAll(".bar button").forEach(b => b.setAttribute("aria-pressed",b.dataset.do === mode));
+    editing(true);
+    toolbar.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed",b.dataset.do === mode));
     result = "";
     out.replaceChildren();
     if (!raw.trim()) return status("等待输入");
@@ -104,6 +129,7 @@ export function jsonView({el,status,copy,tips}) {
         if (typeof value !== "string") throw Error();
         out.textContent = result = value;
       } else result = format(raw,mode==="compact",out);
+      editing(false);
       status((mode === "pretty" || mode === "compact" ? "✓  JSON 有效　" : "") + result.length + " 字符");
       highlight();
     } catch (error) {
@@ -111,17 +137,72 @@ export function jsonView({el,status,copy,tips}) {
       status(mode === "unescape" ? "无法反转义，请检查字符串" : error instanceof RangeError ? "嵌套过深" : error.message);
     }
   }
-  input.oninput = search.oninput = () => { index = 0; render(); };
+  function formatInput(action = "pretty") {
+    mode = action;
+    index = 0;
+    render();
+    (out.hidden ? input : out).focus({preventScroll:true});
+  }
+  input.oninput = event => {
+    if (event.inputType === "insertFromPaste") return formatInput();
+    if (event.isComposing || !input.value.trim()) return status("正在编辑");
+    try {
+      parseJson(input.value);
+      status("✓  JSON 有效");
+    } catch (error) {
+      status(error instanceof RangeError ? "嵌套过深" : error.message);
+    }
+  };
+  input.onkeydown = event => {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.isComposing) {
+      event.preventDefault();
+      formatInput();
+    }
+  };
+  // 在结果页继续粘贴可直接替换原文，不截获搜索框和其他工具的粘贴。
+  function paste(event) {
+    const target = event.composedPath()[0];
+    if (out.hidden || event.defaultPrevented || target.matches?.("input,textarea,[contenteditable]")) return;
+    if (target !== document.body && target.getRootNode() !== el.getRootNode()) return;
+    const raw = event.clipboardData?.getData("text/plain");
+    if (!raw) return;
+    event.preventDefault();
+    input.value = raw;
+    search.value = "";
+    formatInput();
+  }
+  function edit() {
+    editing(true);
+    status(input.value ? "正在编辑" : "等待输入");
+    input.focus();
+  }
+  out.ondblclick = event => { if (!event.target.closest("summary")) edit(); };
+  search.oninput = () => { index = 0; render(); };
   search.onkeydown = event => { if (event.key === "Enter" && !event.isComposing) { index++; highlight(); } };
-  el.onclick = event => {
+  toolbar.onclick = event => {
     const action = event.target.closest("button")?.dataset.do;
     if (!action) return;
-    if (action === "copy") return copy(result);
-    if (action === "clear") { input.value = search.value = ""; input.focus(); }
-    else mode = action;
-    render();
+    if (action === "edit") return edit();
+    if (action === "copy") return copy(out.hidden ? input.value : result);
+    if (action === "clear") {
+      input.value = search.value = result = "";
+      return formatInput();
+    }
+    formatInput(action);
   };
-  return {show(){ tips.textContent = "查找时按 ↵ 跳到下一处"; render(); input.focus(); }};
+  function hide() { window.removeEventListener("paste", paste); }
+  return {
+    toolbar, hide, dispose: hide,
+    show() {
+      window.addEventListener("paste", paste);
+      if (out.hidden) edit();
+      else {
+        editing(false);
+        status(result.length + " 字符");
+        out.focus({preventScroll:true});
+      }
+    }
+  };
 }
 
 const two = value => String(value).padStart(2,"0");
