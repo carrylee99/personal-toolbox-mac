@@ -33,7 +33,7 @@
   }
 
   document.querySelector('[data-module="textDiff"]').insertAdjacentHTML("beforebegin",
-    '<button class="nav-button" type="button" data-module="tools" aria-label="开发工具" title="开发工具"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg><span class="nav-label">开发工具</span></button>');
+    '<button class="nav-button" type="button" data-module="tools" aria-label="开发工具" title="开发工具"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg><span class="nav-label">开发工具</span><svg class="tools-chevron nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5-7 7 7 7"/></svg></button>');
   document.querySelector('[data-settings-pane="shortcuts"]').insertAdjacentHTML("beforeend",
     '<section class="settings-card panel"><label class="field"><span>展开 / 收起极速工具箱</span><input id="toolsShortcut" class="shortcut-input" type="text" readonly autocomplete="off"></label><div class="inline-actions"><button id="saveToolsShortcut" class="primary" type="button">保存快捷键</button></div></section>');
 
@@ -43,10 +43,25 @@
   host.className = "module";
   host.setAttribute("aria-label", "开发工具");
   diff.before(host);
+  const toolsButton = document.querySelector('.nav-button[data-module="tools"]');
   let panel, loading, active, modules, restore;
+  function showRail(show) {
+    host.classList.toggle("rail-hidden", !show);
+    toolsButton.setAttribute("aria-expanded", show);
+    toolsButton.title = show ? "收起工具栏" : "展开工具栏";
+  }
+  // 首次点击由主导航负责进入模块，再次点击只开合工具栏，保留当前编辑内容。
+  toolsButton.addEventListener("click", () => {
+    if (active) showRail(host.classList.contains("rail-hidden"));
+  });
   window.developerTools = {
     shortcut: document.getElementById("toolsShortcut"),
     activate(on, config, restoreDiff) {
+      if (on && !active) showRail(true);
+      if (!on && active) {
+        toolsButton.removeAttribute("aria-expanded");
+        toolsButton.title = "开发工具";
+      }
       active = on;
       modules = config?.modules;
       restore ||= restoreDiff;
