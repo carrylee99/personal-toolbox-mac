@@ -173,3 +173,54 @@ mark.hit { background:var(--warn); color:var(--bg) }
 
 .json textarea{padding:10px 16px}
 .clock-value:after{content:'复制';color:var(--sky);font-size:12px;padding:4px 7px;background:var(--accent-softer);border-radius:5px}
+
+/* 主窗口固定左栏，浮窗沿用上方的横向快捷菜单。 */
+#toolTabs {
+  flex:none; flex-direction:column; width:90px; gap:6px; padding:12px 7px;
+  overflow:auto; background:var(--tools-rail,var(--surface-soft)); border-right:1px solid var(--line);
+}
+:host(.rail-hidden) #toolTabs { display:none }
+#toolTabs button {
+  position:relative; width:100%; flex:none; flex-direction:column; height:65px; padding:0;
+  gap:7px; border-radius:9px; color:var(--tools-label,var(--text)); font-size:12px; font-weight:450; line-height:16px;
+}
+#toolTabs button:hover { color:var(--text) }
+#toolTabs button[aria-selected=true] { background:var(--accent-soft); color:var(--text); font-weight:560 }
+#toolTabs button[aria-selected=true]::before {
+  content:""; position:absolute; left:-7px; top:17px; width:2px; height:31px;
+  border-radius:0 4px 4px 0; background:var(--sky);
+}
+#toolTabs button:focus-visible { outline-offset:1px }
+#toolTabs .i { width:20px; height:20px }
+#toolTabs [data-tool="1"] .i { color:var(--tools-json,var(--warn)) }
+#toolTabs [data-tool="2"] .i { color:var(--tools-time,var(--sky)) }
+#toolTabs [data-tool="3"] .i { color:var(--tools-jwt,var(--pass)) }
+#toolTabs [data-tool="4"] .i { color:var(--tools-calc,var(--accent)) }
+#toolTabs [data-tool="5"] .i { color:var(--tools-diff,var(--sky)) }
+
+#emptyTools { margin:auto; color:var(--muted) }
+#toolPage { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0 }
+#toolPage header { height:54px; padding:0 16px; gap:12px }
+#toolPage #current { font-size:15px; font-weight:600; height:auto; margin:0; padding:0 3px }
+#toolPage #actions:empty { display:none }
+#toolPage .j-actions { gap:6px }
+#toolPage .j-actions .mini { border-color:transparent; background:none; font-size:12.5px }
+#toolPage .j-actions .mini:not(:disabled):hover { background:var(--surface-tint) }
+#toolPage .j-actions .mini[aria-pressed=true] { background:var(--accent-soft) }
+#toolPage .j-actions input { width:136px; margin-left:10px }
+#toolPage footer { height:32px; padding-inline:18px; font-size:12px }
+#toolPage .json pre { padding-top:12px; line-height:19px }
+#toolPage .json pre:focus-visible { outline-offset:-1px; outline-width:1px }
+#toolPage .json [data-line] { height:19px }
+#toolPage .json .boolean { color:var(--tools-boolean,var(--warn)) }
+#toolPage .json .children { padding-left:2.6ch }
+#toolPage .json summary:after { line-height:19px }
+#toolPage .json pre:has([data-line]) {
+  background:linear-gradient(to right,var(--tools-rail,var(--surface-soft)) 58px,var(--line) 58px 59px,transparent 59px);
+}
+@media (max-width:1080px) {
+  #toolPage header { padding-inline:10px; gap:6px }
+  #toolPage .j-actions { gap:3px }
+  #toolPage .j-actions button { padding-inline:6px }
+  #toolPage .j-actions input { width:86px; margin:0 }
+}

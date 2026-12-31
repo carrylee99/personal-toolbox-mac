@@ -1,8 +1,28 @@
 .tools-window, .tools-window body { margin:0; height:100%; background:transparent; overflow:hidden }
 #floatingTools { height:100%; box-sizing:border-box; border:1px solid var(--line-strong); border-radius:17px; overflow:hidden; background:var(--surface) }
 #floatingTools.launcher { background:transparent; border:0; border-radius:0 }
-#toolsModule { padding:0; overflow:hidden; background:var(--surface) }
+#toolsModule { flex-direction:row; padding:0; overflow:hidden; background:var(--surface) }
 #toolsModule #textDiffModule { display:flex; flex:1; padding:16px 20px; height:100%; overflow:auto }
 #toolsModule #textDiffModule > .module-head h2 { display:none }
+/* 工具区比独立页窄，避免通用面板最小高度撑开对比选项、遮住输入区。 */
+#toolsModule #textDiffModule .panel { min-height:0 }
+#toolsModule #textDiffModule .text-diff-toolbar { gap:8px 12px; padding:9px 12px }
+#toolsModule #textDiffModule .text-diff-toolbar .field { display:flex; align-items:center }
+#toolsModule #textDiffModeSelect { width:auto }
+#toolsModule #textDiffModule .text-diff-output { min-height:165px }
 #moduleOptions [data-feature^="tool"]:not([data-feature="tools"]) .module-icon { visibility:hidden }
 #moduleOptions [data-feature^="tool"]:not([data-feature="tools"]) strong { font-size:13px }
+
+:root[data-theme="dark"] #toolsModule {
+  --tools-rail:#1a1b1f;
+  --tools-label:#bfc1cd;
+  --tools-json:#f2c086;
+  --tools-time:#8acbff;
+  --tools-jwt:#81d9b9;
+  --tools-calc:#c0a1ff;
+  --tools-diff:#9cb1ff;
+  --tools-boolean:#d7afff;
+}
+.nav-button .tools-chevron { display:none; width:14px; height:14px; margin-left:auto }
+.app-shell:not(.is-sidebar-collapsed) .nav-button[aria-expanded] .tools-chevron { display:block }
+.nav-button[aria-expanded=false] .tools-chevron { transform:rotate(180deg) }

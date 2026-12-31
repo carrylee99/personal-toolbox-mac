@@ -10,24 +10,39 @@ const tabs = [
   ["toolCalc", "计算稿纸", "calc", paper],
   ["textDiff", "文本对比", "diff", diffView]
 ];
-const lastTool = "developerTools.tab";
-export function mount(host, invoke) {
-  const root = host.attachShadow({mode:"open"});
-  root.innerHTML = `<link rel="stylesheet" href="./tools-panel.css">
-    <div id="launcher">
+const mainLabels = {
+  toolJson: ["JSON 编辑", "JSON 编辑器"],
+  toolTime: ["时间戳", "时间戳转换"],
+  toolJwt: ["JWT 解析", "JWT 解析"],
+  toolCalc: ["计算稿纸", "计算稿纸"],
+  textDiff: ["文本对比", "文本对比"]
+};
+
+// 主窗口直接进入工具页，浮窗始终从横向菜单进入。两者分别记忆选择。
+const launcher = `<div id="launcher">
       <nav id="menu" class="strip" aria-label="开发工具"></nav>
       <div id="help"></div>
-    </div>
-    <header hidden>
-      ${ib("prev","返回工具菜单","back")}
-      <button id="current" aria-expanded="false" aria-controls="toolsJump"></button>
+    </div>`;
+const popupTitle = `${ib("prev","返回工具菜单","back")}
+  <button id="current" aria-expanded="false" aria-controls="toolsJump"></button>`;
+
+export function mount(host, invoke) {
+  const lastTool = invoke ? "developerTools.tab" : "developerTools.mainTab";
+  const root = host.attachShadow({mode:"open"});
+  const page = `<header hidden>
+      ${invoke ? popupTitle : '<h2 id="current"></h2>'}
       <div id="toolbar"></div><div id="actions"></div>
     </header>
-    <nav id="toolsJump" class="strip" aria-label="切换工具" hidden></nav>
+    ${invoke ? '<nav id="toolsJump" class="strip" aria-label="切换工具" hidden></nav>' : ""}
     <main hidden></main><footer hidden><span role="status"></span><span id="tips"></span></footer>`;
+  root.innerHTML = '<link rel="stylesheet" href="./tools-panel.css">' + (invoke ? launcher + page :
+    `<nav id="toolTabs" role="tablist" aria-label="开发工具" aria-orientation="vertical"></nav>
+     <div id="toolPage" role="tabpanel">${page}</div>
+     <p id="emptyTools" hidden>请在「设置 › 功能管理」中开启需要的工具</p>`);
   const $ = sel => root.querySelector(sel);
   const bar = $("header"), actions = $("#actions"), work = $("main");
   const menu = $("#menu"), jump = $("#toolsJump"), title = $("#current");
+  const rail = $("#toolTabs");
   let large = localStorage.getItem("developerTools.size") !== "compact";
   let resizing = Promise.resolve(), openingKey;
   let pinned = false, current, active = false, available = [], message = "", timer;
@@ -79,6 +94,25 @@ export function mount(host, invoke) {
     $("#help").innerHTML = (items ? `<span>按数字键直接打开，或点击工具名称。</span><kbd>${keys}</kbd> 选择工具` : "") +
       (invoke ? "<kbd>Esc</kbd> 收起" : "");
   }
+  function buildTabs() {
+    rail.innerHTML = available.map(t => {
+      const n = tabs.indexOf(t) + 1;
+      return `<button role="tab" id="toolTab${n}" data-tool="${n}" aria-controls="toolPage"
+        aria-keyshortcuts="Meta+${n}">${icon(t[2])}<span>${mainLabels[t[0]][0]}</span></button>`;
+    }).join("");
+  }
+  function showTab(tab) {
+    rail.hidden = $("#toolPage").hidden = !tab;
+    $("#emptyTools").hidden = !!tab;
+    if (!tab) return;
+    title.textContent = mainLabels[tab[0]][1];
+    for (const button of rail.children) {
+      const selected = tabs[button.dataset.tool-1] === tab;
+      button.setAttribute("aria-selected", selected);
+      button.tabIndex = selected ? 0 : -1;
+      if (selected) $("#toolPage").setAttribute("aria-labelledby", button.id);
+    }
+  }
   function select(tab) {
     const previous = views.get(current);
     previous?.hide?.();
@@ -87,10 +121,12 @@ export function mount(host, invoke) {
     const changedPage = !!current !== !!tab;
     current = tab;
     if (tab) localStorage.setItem(lastTool, tab[0]);
-    toggleJump(false);
-    drawMenu();
-    host.classList.toggle("launcher", !tab);
-    $("#launcher").hidden = !!tab;
+    if (invoke) {
+      toggleJump(false);
+      drawMenu();
+      host.classList.toggle("launcher", !tab);
+      $("#launcher").hidden = !!tab;
+    } else showTab(tab);
     bar.hidden = work.hidden = !tab;
     $("footer").hidden = !tab || (!invoke && tab[0] === "textDiff");
     $("#toolbar").replaceChildren();
@@ -100,8 +136,8 @@ export function mount(host, invoke) {
       root.activeElement?.blur();
       return;
     }
-    title.innerHTML = icon(tab[2]) + tab[1] + icon("next");
     if (invoke) {
+      title.innerHTML = icon(tab[2]) + tab[1] + icon("next");
       actions.innerHTML = sizeButton() + ib("pin", pinned ? "取消固定" : "固定浮窗", "pin") + '<i></i>' + ib("close","关闭 Esc","close");
       actions.querySelector('[data-do=pin]').setAttribute("aria-pressed", pinned);
     }
@@ -129,22 +165,39 @@ export function mount(host, invoke) {
     view?.el.remove();
     views.delete(tab);
   }
-  for (const strip of [menu, jump]) {
-    strip.onclick = event => {
-      const button = event.target.closest("button");
-      if (button?.dataset.do === "close") return invoke("close");
-      if (button?.dataset.tool) select(tabs[button.dataset.tool-1]);
+  if (rail) {
+    rail.onclick = event => {
+      const button = event.target.closest("[role=tab]");
+      if (!button) return;
+      const tab = tabs[button.dataset.tool-1];
+      if (tab !== current) select(tab);
+      // 工具初始化会聚焦输入框，键盘导航时让焦点留在标签组。
+      if (!event.detail) button.focus();
     };
-  }
-  title.onclick = () => toggleJump(jump.hidden);
-  root.addEventListener("focusin", event => {
-    if (!event.target.closest("#toolsJump,#current")) toggleJump(false);
-  });
-  bar.querySelector("[data-do=back]").onclick = () => select(null);
-  root.addEventListener("pointerdown", event => {
-    if (!event.target.closest("#toolsJump,#current")) toggleJump(false);
-  });
-  if (invoke) {
+    rail.onkeydown = event => {
+      if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const index = available.indexOf(current), count = available.length;
+      const target = {ArrowDown:(index+1)%count, ArrowUp:(index+count-1)%count, Home:0, End:count-1}[event.key];
+      if (target === undefined) return;
+      event.preventDefault();
+      rail.children[target].click();
+    };
+  } else {
+    for (const strip of [menu, jump]) {
+      strip.onclick = event => {
+        const button = event.target.closest("button");
+        if (button?.dataset.do === "close") return invoke("close");
+        if (button?.dataset.tool) select(tabs[button.dataset.tool-1]);
+      };
+    }
+    title.onclick = () => toggleJump(jump.hidden);
+    root.addEventListener("focusin", event => {
+      if (!event.target.closest("#toolsJump,#current")) toggleJump(false);
+    });
+    bar.querySelector("[data-do=back]").onclick = () => select(null);
+    root.addEventListener("pointerdown", event => {
+      if (!event.target.closest("#toolsJump,#current")) toggleJump(false);
+    });
     bar.onmousedown = menu.onmousedown = event => {
       if (event.button === 0 && !event.target.closest("button,input")) invoke("drag");
     };
@@ -180,7 +233,7 @@ export function mount(host, invoke) {
   });
   window.addEventListener("keydown", event => {
     if (!active || event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey || event.ctrlKey) return;
-    // 允许从侧栏点进开发工具后直接按数字，不接管面板外的输入框或弹窗。
+    // 不接管主窗口其他输入框及弹窗的按键。
     if (!invoke && event.target.closest?.("input,textarea,select,[contenteditable],dialog,[role=dialog]")) return;
     const digit = /^(Digit|Numpad)[1-5]$/.test(event.code) && /^[1-5]$/.test(event.key);
     if (event.metaKey) {
@@ -191,6 +244,7 @@ export function mount(host, invoke) {
       }
       return;
     }
+    if (!invoke) return;
     if (event.repeat && event.code === openingKey) return event.preventDefault();
     if (current && jump.hidden) return;
     if (digit) {
@@ -222,12 +276,14 @@ export function mount(host, invoke) {
       const next = tabs.filter(([key]) => modules?.[key] !== false);
       const changed = next.length !== available.length || next.some((t,i) => t !== available[i]);
       available = next;
+      if (rail && changed) buildTabs();
       for (const tab of views.keys()) {
         if (!next.includes(tab) || (!on && tab[0] === "toolJwt")) discard(tab);
       }
       if (on && (!active || changed || restoreDiff)) {
         const wanted = restoreDiff ? tabs[4] : current;
-        select(next.includes(wanted) ? wanted : null);
+        const fallback = invoke ? null : next.find(t => t[0] === localStorage.getItem(lastTool)) || next[0];
+        select(next.includes(wanted) ? wanted : fallback);
       }
       active = on;
     }
